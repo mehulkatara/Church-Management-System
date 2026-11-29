@@ -1578,7 +1578,8 @@ export function computeCurrentMonthSummary(
 
   for (const d of donations) {
     if (d.deleted_at) continue;
-    if (!d.donation_date || !d.donation_date.startsWith(monthKey)) continue;
+    const normDate = normalizeIsoDate(d.donation_date);
+    if (!normDate || !normDate.startsWith(monthKey)) continue;
     totalAmount += Number(d.amount) || 0;
     receiptCount += 1;
   }
@@ -1619,7 +1620,8 @@ export function buildMonthlyFyTrend(
 
   for (const d of donations) {
     if (d.deleted_at) continue;
-    const monthKey = (d.donation_date || '').slice(0, 7);
+    const normDate = normalizeIsoDate(d.donation_date);
+    const monthKey = normDate.slice(0, 7);
     const bucket = buckets.get(monthKey);
     if (!bucket) continue;
     bucket.totalAmount += Number(d.amount) || 0;
@@ -1827,7 +1829,8 @@ export function computeExpenseCurrentMonthSummary(
 
   for (const e of expenses) {
     if (e.deleted_at) continue;
-    if (!e.expense_date || !e.expense_date.startsWith(monthKey)) continue;
+    const normDate = normalizeIsoDate(e.expense_date);
+    if (!normDate || !normDate.startsWith(monthKey)) continue;
     totalAmount += Number(e.amount) || 0;
     entryCount += 1;
   }
@@ -1868,7 +1871,8 @@ export function buildMonthlyExpenseFyTrend(
 
   for (const e of expenses) {
     if (e.deleted_at) continue;
-    const monthKey = (e.expense_date || '').slice(0, 7);
+    const normDate = normalizeIsoDate(e.expense_date);
+    const monthKey = normDate.slice(0, 7);
     const bucket = buckets.get(monthKey);
     if (!bucket) continue;
     bucket.totalAmount += Number(e.amount) || 0;
@@ -2546,6 +2550,192 @@ export function resolveReportDateRange(
     isCustomRange: startDate !== fyInfo.startDate || endDate !== fyInfo.endDate,
   };
 }
+
+export interface YearOverYearDelta {
+  currentAmount: number;
+  previousAmount: number;
+  difference: number;
+  percentageChange: number | null;
+}
+
+/**
+ * Computes rounded Year-over-Year difference and percentage change.
+ * Returns percentageChange = null when the prior-year baseline is 0.
+ */
+export function computeYearOverYearDelta(
+  currentAmount: number,
+  previousAmount: number
+): YearOverYearDelta {
+  const curr = Math.round((Number(currentAmount) || 0) * 100) / 100;
+  const prev = Math.round((Number(previousAmount) || 0) * 100) / 100;
+  const difference = Math.round((curr - prev) * 100) / 100;
+  const percentageChange =
+    Math.abs(prev) > 0.005
+      ? Math.round(((curr - prev) / Math.abs(prev)) * 1000) / 10
+      : null;
+
+  return {
+    currentAmount: curr,
+    previousAmount: prev,
+    difference,
+    percentageChange,
+  };
+}
+
+export interface MonthlyComparisonPoint {
+  monthIndex: number; // 0 (Apr) .. 11 (Mar)
+  shortLabel: string;
+  currentMonthKey: string;
+  currentFullLabel: string;
+  currentAmount: number;
+  currentCount: number;
+  previousMonthKey: string;
+  previousFullLabel: string;
+  previousAmount: number;
+  previousCount: number;
+  difference: number;
+  percentageChange: number | null;
+  isCurrentMonth: boolean;
+}
+
+/**
+ * Pairs selected FY (April–March) monthly donations against the previous FY (startYear - 1).
+ */
+export function buildMonthlyDonationComparison(
+  currentDonations: DashboardDonationInput[],
+  previousDonations: DashboardDonationInput[],
+  fyStartYear: number,
+  referenceDate: Date | string = new Date()
+): MonthlyComparisonPoint[] {
+  const currentSeries = buildMonthlyFyTrend(currentDonations, fyStartYear, referenceDate);
+  const previousSeries = buildMonthlyFyTrend(previousDonations, fyStartYear - 1, referenceDate);
+
+  return currentSeries.map((curr, idx) => {
+    const prev = previousSeries[idx];
+    const delta = computeYearOverYearDelta(curr.totalAmount, prev?.totalAmount || 0);
+    return {
+      monthIndex: idx,
+      shortLabel: curr.shortLabel,
+      currentMonthKey: curr.monthKey,
+      currentFullLabel: curr.fullLabel,
+      currentAmount: delta.currentAmount,
+      currentCount: curr.receiptCount,
+      previousMonthKey: prev?.monthKey || '',
+      previousFullLabel: prev?.fullLabel || '',
+      previousAmount: delta.previousAmount,
+      previousCount: prev?.receiptCount || 0,
+      difference: delta.difference,
+      percentageChange: delta.percentageChange,
+      isCurrentMonth: curr.isCurrentMonth,
+    };
+  });
+}
+
+/**
+ * Pairs selected FY (April–March) monthly expenses against the previous FY (startYear - 1).
+ */
+export function buildMonthlyExpenseComparison(
+  currentExpenses: DashboardExpenseInput[],
+  previousExpenses: DashboardExpenseInput[],
+  fyStartYear: number,
+  referenceDate: Date | string = new Date()
+): MonthlyComparisonPoint[] {
+  const currentSeries = buildMonthlyExpenseFyTrend(currentExpenses, fyStartYear, referenceDate);
+  const previousSeries = buildMonthlyExpenseFyTrend(
+    previousExpenses,
+    fyStartYear - 1,
+    referenceDate
+  );
+
+  return currentSeries.map((curr, idx) => {
+    const prev = previousSeries[idx];
+    const delta = computeYearOverYearDelta(curr.totalAmount, prev?.totalAmount || 0);
+    return {
+      monthIndex: idx,
+      shortLabel: curr.shortLabel,
+      currentMonthKey: curr.monthKey,
+      currentFullLabel: curr.fullLabel,
+      currentAmount: delta.currentAmount,
+      currentCount: curr.entryCount,
+      previousMonthKey: prev?.monthKey || '',
+      previousFullLabel: prev?.fullLabel || '',
+      previousAmount: delta.previousAmount,
+      previousCount: prev?.entryCount || 0,
+      difference: delta.difference,
+      percentageChange: delta.percentageChange,
+      isCurrentMonth: curr.isCurrentMonth,
+    };
+  });
+}
+
+export interface MonthlyCashFlowComparisonPoint {
+  monthIndex: number;
+  shortLabel: string;
+  currentMonthKey: string;
+  currentFullLabel: string;
+  previousMonthKey: string;
+  previousFullLabel: string;
+  collectionsAmount: number;
+  expensesAmount: number;
+  netAmount: number;
+  previousCollectionsAmount: number;
+  previousExpensesAmount: number;
+  previousNetAmount: number;
+  donationCount: number;
+  expenseCount: number;
+  previousDonationCount: number;
+  previousExpenseCount: number;
+  isCurrentMonth: boolean;
+}
+
+/**
+ * Combines selected FY and previous FY monthly collections, expenses, and net cash flow (Apr–Mar).
+ */
+export function buildMonthlyCashFlowComparison(
+  currentDonations: DashboardDonationInput[],
+  currentExpenses: DashboardExpenseInput[],
+  previousDonations: DashboardDonationInput[],
+  previousExpenses: DashboardExpenseInput[],
+  fyStartYear: number,
+  referenceDate: Date | string = new Date()
+): MonthlyCashFlowComparisonPoint[] {
+  const currentFlow = buildMonthlyCashFlowTrend(
+    currentDonations,
+    currentExpenses,
+    fyStartYear,
+    referenceDate
+  );
+  const previousFlow = buildMonthlyCashFlowTrend(
+    previousDonations,
+    previousExpenses,
+    fyStartYear - 1,
+    referenceDate
+  );
+
+  return currentFlow.map((curr, idx) => {
+    const prev = previousFlow[idx];
+    return {
+      monthIndex: idx,
+      shortLabel: curr.shortLabel,
+      currentMonthKey: curr.monthKey,
+      currentFullLabel: curr.fullLabel,
+      previousMonthKey: prev?.monthKey || '',
+      previousFullLabel: prev?.fullLabel || '',
+      collectionsAmount: curr.collectionsAmount,
+      expensesAmount: curr.expensesAmount,
+      netAmount: curr.netAmount,
+      previousCollectionsAmount: prev?.collectionsAmount || 0,
+      previousExpensesAmount: prev?.expensesAmount || 0,
+      previousNetAmount: prev?.netAmount || 0,
+      donationCount: curr.donationCount,
+      expenseCount: curr.expenseCount,
+      previousDonationCount: prev?.donationCount || 0,
+      previousExpenseCount: prev?.expenseCount || 0,
+      isCurrentMonth: curr.isCurrentMonth,
+    };
+  });
+}
+
 
 
 

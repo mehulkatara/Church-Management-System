@@ -2,10 +2,13 @@ import React, { useState } from 'react';
 import {
   formatINR,
   formatCompactINR,
+  computeYearOverYearDelta,
   type MonthlyFyTrendPoint,
   type CategoryBreakdownItem,
   type MonthlyCashFlowPoint,
   type ExpenseCategoryBreakdownItem,
+  type MonthlyComparisonPoint,
+  type MonthlyCashFlowComparisonPoint,
 } from '../../lib/domain-logic';
 import { BarChart3, PieChart, PlusCircle, ArrowLeftRight, Wallet } from 'lucide-react';
 
@@ -13,6 +16,7 @@ type AnalyticsMode = 'collections' | 'expenses' | 'cashflow';
 
 interface DashboardAnalyticsProps {
   fyLabel: string;
+  previousFyLabel?: string;
   isMember: boolean;
   isLoading: boolean;
   monthlyTrend: MonthlyFyTrendPoint[];
@@ -22,6 +26,11 @@ interface DashboardAnalyticsProps {
   monthlyCashFlow?: MonthlyCashFlowPoint[];
   expenseCategoryBreakdown?: ExpenseCategoryBreakdownItem[];
   onOpenExpenses?: () => void;
+  donationComparison?: MonthlyComparisonPoint[];
+  expenseComparison?: MonthlyComparisonPoint[];
+  cashFlowComparison?: MonthlyCashFlowComparisonPoint[];
+  previousTotalCollections?: number;
+  previousTotalExpenses?: number;
 }
 
 const COLLECTION_BAR_CLASSES = [
@@ -42,8 +51,16 @@ const EXPENSE_BAR_CLASSES = [
   'bg-red-400',
 ];
 
+function formatSignedDeltaPercent(percentageChange: number | null): string | null {
+  if (percentageChange === null || !Number.isFinite(percentageChange)) return null;
+  if (percentageChange > 0) return `+${percentageChange.toFixed(1)}%`;
+  if (percentageChange < 0) return `-${Math.abs(percentageChange).toFixed(1)}%`;
+  return '0.0%';
+}
+
 export const DashboardAnalytics: React.FC<DashboardAnalyticsProps> = ({
   fyLabel,
+  previousFyLabel = 'Previous FY',
   isMember,
   isLoading,
   monthlyTrend,
@@ -53,6 +70,11 @@ export const DashboardAnalytics: React.FC<DashboardAnalyticsProps> = ({
   monthlyCashFlow = [],
   expenseCategoryBreakdown = [],
   onOpenExpenses,
+  donationComparison,
+  expenseComparison,
+  cashFlowComparison,
+  previousTotalCollections = 0,
+  previousTotalExpenses = 0,
 }) => {
   const [viewMode, setViewMode] = useState<AnalyticsMode>('collections');
   const [activeMonthKey, setActiveMonthKey] = useState<string | null>(null);
@@ -65,6 +87,68 @@ export const DashboardAnalytics: React.FC<DashboardAnalyticsProps> = ({
 
   const totalExpenses = expenseCategoryBreakdown.reduce((sum, item) => sum + item.totalAmount, 0);
   const totalExpenseEntries = expenseCategoryBreakdown.reduce((sum, item) => sum + item.entryCount, 0);
+
+  // Normalized 12-month comparison series (fallback cleanly to single-year props if needed)
+  const resolvedDonationSeries: MonthlyComparisonPoint[] =
+    donationComparison && donationComparison.length === 12
+      ? donationComparison
+      : monthlyTrend.map((m, idx) => ({
+          monthIndex: idx,
+          shortLabel: m.shortLabel,
+          currentMonthKey: m.monthKey,
+          currentFullLabel: m.fullLabel,
+          currentAmount: m.totalAmount,
+          currentCount: m.receiptCount,
+          previousMonthKey: '',
+          previousFullLabel: 'Past FY',
+          previousAmount: 0,
+          previousCount: 0,
+          difference: m.totalAmount,
+          percentageChange: null,
+          isCurrentMonth: m.isCurrentMonth,
+        }));
+
+  const resolvedExpenseSeries: MonthlyComparisonPoint[] =
+    expenseComparison && expenseComparison.length === 12
+      ? expenseComparison
+      : monthlyCashFlow.map((m, idx) => ({
+          monthIndex: idx,
+          shortLabel: m.shortLabel,
+          currentMonthKey: m.monthKey,
+          currentFullLabel: m.fullLabel,
+          currentAmount: m.expensesAmount,
+          currentCount: m.expenseCount,
+          previousMonthKey: '',
+          previousFullLabel: 'Past FY',
+          previousAmount: 0,
+          previousCount: 0,
+          difference: m.expensesAmount,
+          percentageChange: null,
+          isCurrentMonth: m.isCurrentMonth,
+        }));
+
+  const resolvedCashFlowSeries: MonthlyCashFlowComparisonPoint[] =
+    cashFlowComparison && cashFlowComparison.length === 12
+      ? cashFlowComparison
+      : monthlyCashFlow.map((m, idx) => ({
+          monthIndex: idx,
+          shortLabel: m.shortLabel,
+          currentMonthKey: m.monthKey,
+          currentFullLabel: m.fullLabel,
+          previousMonthKey: '',
+          previousFullLabel: 'Past FY',
+          collectionsAmount: m.collectionsAmount,
+          expensesAmount: m.expensesAmount,
+          netAmount: m.netAmount,
+          previousCollectionsAmount: 0,
+          previousExpensesAmount: 0,
+          previousNetAmount: 0,
+          donationCount: m.donationCount,
+          expenseCount: m.expenseCount,
+          previousDonationCount: 0,
+          previousExpenseCount: 0,
+          isCurrentMonth: m.isCurrentMonth,
+        }));
 
   const activeCategoryList =
     effectiveMode === 'expenses'
@@ -81,53 +165,97 @@ export const DashboardAnalytics: React.FC<DashboardAnalyticsProps> = ({
           percentage: item.percentage,
         }));
 
+  const hasPreviousCollectionData = resolvedDonationSeries.some((m) => m.previousAmount > 0);
+  const hasPreviousExpenseData = resolvedExpenseSeries.some((m) => m.previousAmount > 0);
+  const hasPreviousCashFlowData = resolvedCashFlowSeries.some(
+    (m) => m.previousCollectionsAmount > 0 || m.previousExpensesAmount > 0
+  );
+
   const maxMonthlyValue =
     effectiveMode === 'expenses'
-      ? Math.max(...monthlyCashFlow.map((m) => m.expensesAmount), 0)
-      : effectiveMode === 'cashflow'
       ? Math.max(
-          ...monthlyCashFlow.map((m) => Math.max(m.collectionsAmount, m.expensesAmount)),
+          ...resolvedExpenseSeries.map((m) => Math.max(m.currentAmount, m.previousAmount)),
           0
         )
-      : Math.max(...monthlyTrend.map((m) => m.totalAmount), 0);
+      : effectiveMode === 'cashflow'
+      ? Math.max(
+          ...resolvedCashFlowSeries.map((m) =>
+            Math.max(
+              m.collectionsAmount,
+              m.expensesAmount,
+              m.previousCollectionsAmount,
+              m.previousExpensesAmount
+            )
+          ),
+          0
+        )
+      : Math.max(
+          ...resolvedDonationSeries.map((m) => Math.max(m.currentAmount, m.previousAmount)),
+          0
+        );
 
   const yAxisMax = maxMonthlyValue > 0 ? maxMonthlyValue * 1.15 : 1000;
 
   // Focused month summary
-  const cashFlowByMonth = new Map(monthlyCashFlow.map((p) => [p.monthKey, p]));
-  const currentMonthDonation = monthlyTrend.find((m) => m.isCurrentMonth) || monthlyTrend[0] || null;
-  const peakCollectionMonth = monthlyTrend.reduce<MonthlyFyTrendPoint | null>((best, curr) => {
-    if (!best || curr.totalAmount > best.totalAmount) return curr;
-    return best;
-  }, null);
+  const peakCollectionMonth = resolvedDonationSeries.reduce<MonthlyComparisonPoint | null>(
+    (best, curr) => {
+      if (!best || curr.currentAmount > best.currentAmount) return curr;
+      return best;
+    },
+    null
+  );
 
-  const peakExpenseMonth = monthlyCashFlow.reduce<MonthlyCashFlowPoint | null>((best, curr) => {
-    if (!best || curr.expensesAmount > best.expensesAmount) return curr;
-    return best;
-  }, null);
+  const peakExpenseMonth = resolvedExpenseSeries.reduce<MonthlyComparisonPoint | null>(
+    (best, curr) => {
+      if (!best || curr.currentAmount > best.currentAmount) return curr;
+      return best;
+    },
+    null
+  );
 
   const inspectedMonthKey =
     activeMonthKey ||
     (effectiveMode === 'expenses'
-      ? (monthlyCashFlow.find((m) => m.isCurrentMonth && m.expensesAmount > 0)?.monthKey ||
-          peakExpenseMonth?.monthKey ||
-          monthlyCashFlow[0]?.monthKey ||
-          null)
+      ? resolvedExpenseSeries.find((m) => m.isCurrentMonth && (m.currentAmount > 0 || m.previousAmount > 0))
+          ?.currentMonthKey ||
+        (peakExpenseMonth && peakExpenseMonth.currentAmount > 0
+          ? peakExpenseMonth.currentMonthKey
+          : resolvedExpenseSeries.find((m) => m.previousAmount > 0)?.currentMonthKey) ||
+        resolvedExpenseSeries[0]?.currentMonthKey ||
+        null
       : effectiveMode === 'cashflow'
-      ? (monthlyCashFlow.find(
-          (m) => m.isCurrentMonth && (m.collectionsAmount > 0 || m.expensesAmount > 0)
-        )?.monthKey ||
-          monthlyCashFlow.find((m) => m.collectionsAmount > 0 || m.expensesAmount > 0)?.monthKey ||
-          monthlyCashFlow[0]?.monthKey ||
-          null)
-      : (currentMonthDonation && currentMonthDonation.totalAmount > 0
-          ? currentMonthDonation.monthKey
-          : peakCollectionMonth?.monthKey || null));
+      ? resolvedCashFlowSeries.find(
+          (m) =>
+            m.isCurrentMonth &&
+            (m.collectionsAmount > 0 ||
+              m.expensesAmount > 0 ||
+              m.previousCollectionsAmount > 0 ||
+              m.previousExpensesAmount > 0)
+        )?.currentMonthKey ||
+        resolvedCashFlowSeries.find(
+          (m) =>
+            m.collectionsAmount > 0 ||
+            m.expensesAmount > 0 ||
+            m.previousCollectionsAmount > 0 ||
+            m.previousExpensesAmount > 0
+        )?.currentMonthKey ||
+        resolvedCashFlowSeries[0]?.currentMonthKey ||
+        null
+      : resolvedDonationSeries.find((m) => m.isCurrentMonth && (m.currentAmount > 0 || m.previousAmount > 0))
+          ?.currentMonthKey ||
+        (peakCollectionMonth && peakCollectionMonth.currentAmount > 0
+          ? peakCollectionMonth.currentMonthKey
+          : resolvedDonationSeries.find((m) => m.previousAmount > 0)?.currentMonthKey) ||
+        resolvedDonationSeries[0]?.currentMonthKey ||
+        null);
 
-  const inspectedDonationPoint = monthlyTrend.find((m) => m.monthKey === inspectedMonthKey) || null;
-  const inspectedCashFlowPoint = inspectedMonthKey
-    ? cashFlowByMonth.get(inspectedMonthKey) || null
-    : null;
+  const inspectedSingleComparison =
+    effectiveMode === 'expenses'
+      ? resolvedExpenseSeries.find((m) => m.currentMonthKey === inspectedMonthKey) || null
+      : resolvedDonationSeries.find((m) => m.currentMonthKey === inspectedMonthKey) || null;
+
+  const inspectedCashFlowPoint =
+    resolvedCashFlowSeries.find((m) => m.currentMonthKey === inspectedMonthKey) || null;
 
   const inspectedCategory =
     activeCategoryList.find((c) => c.categoryName === activeCategoryName) ||
@@ -136,7 +264,7 @@ export const DashboardAnalytics: React.FC<DashboardAnalyticsProps> = ({
 
   // SVG coordinate space
   const chartWidth = 600;
-  const chartHeight = 220;
+  const chartHeight = 230;
   const padLeft = 56;
   const padRight = 16;
   const padTop = 18;
@@ -144,7 +272,11 @@ export const DashboardAnalytics: React.FC<DashboardAnalyticsProps> = ({
   const plotWidth = chartWidth - padLeft - padRight;
   const plotHeight = chartHeight - padTop - padBottom;
   const monthCount =
-    effectiveMode === 'collections' ? Math.max(monthlyTrend.length, 1) : Math.max(monthlyCashFlow.length, 1);
+    effectiveMode === 'cashflow'
+      ? Math.max(resolvedCashFlowSeries.length, 1)
+      : effectiveMode === 'expenses'
+      ? Math.max(resolvedExpenseSeries.length, 1)
+      : Math.max(resolvedDonationSeries.length, 1);
   const slotWidth = plotWidth / monthCount;
   const barWidth = Math.min(28, slotWidth * 0.58);
   const dualBarWidth = Math.min(13, slotWidth * 0.34);
@@ -152,6 +284,58 @@ export const DashboardAnalytics: React.FC<DashboardAnalyticsProps> = ({
   const yTicks = [0, 0.25, 0.5, 0.75, 1];
   const barPalette = effectiveMode === 'expenses' ? EXPENSE_BAR_CLASSES : COLLECTION_BAR_CLASSES;
   const netFyBalance = totalCollections - totalExpenses;
+  const prevNetFyBalance = previousTotalCollections - previousTotalExpenses;
+
+  const collectionsYoY = computeYearOverYearDelta(totalCollections, previousTotalCollections);
+  const expensesYoY = computeYearOverYearDelta(totalExpenses, previousTotalExpenses);
+  const netYoY = computeYearOverYearDelta(netFyBalance, prevNetFyBalance);
+
+  const valueToY = (amount: number): number => {
+    if (amount <= 0 || yAxisMax <= 0) return padTop + plotHeight;
+    const ratio = Math.min(1, Math.max(0, amount / yAxisMax));
+    return padTop + plotHeight * (1 - ratio);
+  };
+
+  // Precompute polyline points for dashed Past FY overlays
+  const singlePastPolylinePoints =
+    effectiveMode === 'expenses'
+      ? resolvedExpenseSeries
+          .map((pt, idx) => {
+            const cx = padLeft + slotWidth * idx + slotWidth / 2;
+            const py = valueToY(pt.previousAmount);
+            return `${cx.toFixed(1)},${py.toFixed(1)}`;
+          })
+          .join(' ')
+      : resolvedDonationSeries
+          .map((pt, idx) => {
+            const cx = padLeft + slotWidth * idx + slotWidth / 2;
+            const py = valueToY(pt.previousAmount);
+            return `${cx.toFixed(1)},${py.toFixed(1)}`;
+          })
+          .join(' ');
+
+  const pastCashFlowColPolylinePoints = resolvedCashFlowSeries
+    .map((pt, idx) => {
+      const cx = padLeft + slotWidth * idx + slotWidth / 2;
+      const py = valueToY(pt.previousCollectionsAmount);
+      return `${cx.toFixed(1)},${py.toFixed(1)}`;
+    })
+    .join(' ');
+
+  const pastCashFlowExpPolylinePoints = resolvedCashFlowSeries
+    .map((pt, idx) => {
+      const cx = padLeft + slotWidth * idx + slotWidth / 2;
+      const py = valueToY(pt.previousExpensesAmount);
+      return `${cx.toFixed(1)},${py.toFixed(1)}`;
+    })
+    .join(' ');
+
+  const hasActivePastLine =
+    effectiveMode === 'expenses'
+      ? hasPreviousExpenseData
+      : effectiveMode === 'cashflow'
+      ? hasPreviousCashFlowData
+      : hasPreviousCollectionData;
 
   return (
     <section aria-label="Financial Year Analytics" className="space-y-4">
@@ -159,10 +343,10 @@ export const DashboardAnalytics: React.FC<DashboardAnalyticsProps> = ({
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="text-xs text-slate-400 font-medium">
             {effectiveMode === 'collections'
-              ? 'Viewing incoming donation trends & categories'
+              ? `Viewing incoming donations (${fyLabel} vs ${previousFyLabel})`
               : effectiveMode === 'expenses'
-              ? 'Viewing outgoing church expenses & categories'
-              : 'Comparing monthly collections against church expenses'}
+              ? `Viewing outgoing church expenses (${fyLabel} vs ${previousFyLabel})`
+              : `Comparing monthly collections & expenses (${fyLabel} vs ${previousFyLabel})`}
           </div>
           <div
             role="tablist"
@@ -225,7 +409,7 @@ export const DashboardAnalytics: React.FC<DashboardAnalyticsProps> = ({
       )}
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-        {/* 1. Left Chart Card (12-Month Apr - Mar Trend) */}
+        {/* 1. Left Chart Card (12-Month Apr - Mar Trend + Dashed Past FY Line) */}
         <div className="lg:col-span-7 bg-slate-900 border border-slate-800 rounded-2xl p-5 flex flex-col justify-between space-y-4">
           <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3 border-b border-slate-800 pb-3.5">
             <div className="space-y-1">
@@ -248,53 +432,65 @@ export const DashboardAnalytics: React.FC<DashboardAnalyticsProps> = ({
                 </h2>
               </div>
               <p className="text-xs text-slate-400">
-                {fyLabel} · Apr to Mar{' '}
-                {effectiveMode === 'expenses'
-                  ? 'active payments'
-                  : effectiveMode === 'cashflow'
-                  ? 'cash-flow comparison'
-                  : 'valid receipts'}
+                {fyLabel} bars · {previousFyLabel} dashed overlay · Apr to Mar
               </p>
             </div>
 
             {!isLoading && maxMonthlyValue > 0 && (
               <>
-                {effectiveMode === 'collections' && inspectedDonationPoint && (
-                  <div className="text-left sm:text-right">
-                    <div className="text-[11px] text-slate-400 font-mono">
-                      {inspectedDonationPoint.fullLabel}
-                      {inspectedDonationPoint.isCurrentMonth ? ' (Current Month)' : ''}
+                {(effectiveMode === 'collections' || effectiveMode === 'expenses') &&
+                  inspectedSingleComparison && (
+                    <div className="text-left sm:text-right">
+                      <div className="text-[11px] text-slate-400 font-mono">
+                        {inspectedSingleComparison.currentFullLabel}
+                        {inspectedSingleComparison.isCurrentMonth ? ' (Current Month)' : ''}
+                      </div>
+                      <div
+                        className={`text-sm font-bold font-mono tabular-nums ${
+                          effectiveMode === 'expenses' ? 'text-amber-400' : 'text-sky-400'
+                        }`}
+                      >
+                        {formatINR(inspectedSingleComparison.currentAmount)}
+                        <span className="text-[11px] font-normal text-slate-500 ml-1.5">
+                          ({inspectedSingleComparison.currentCount}{' '}
+                          {effectiveMode === 'expenses'
+                            ? inspectedSingleComparison.currentCount === 1
+                              ? 'entry'
+                              : 'entries'
+                            : inspectedSingleComparison.currentCount === 1
+                            ? 'receipt'
+                            : 'receipts'}
+                          )
+                        </span>
+                      </div>
+                      <div className="text-[11px] font-mono tabular-nums text-slate-300">
+                        vs {inspectedSingleComparison.previousFullLabel}:{' '}
+                        {formatINR(inspectedSingleComparison.previousAmount)}
+                        {(() => {
+                          const pct = formatSignedDeltaPercent(
+                            inspectedSingleComparison.percentageChange
+                          );
+                          if (!pct) return null;
+                          const positiveIsGood = effectiveMode !== 'expenses';
+                          const isUp = (inspectedSingleComparison.percentageChange || 0) >= 0;
+                          const colorClass = positiveIsGood
+                            ? isUp
+                              ? 'text-emerald-400'
+                              : 'text-rose-400'
+                            : isUp
+                            ? 'text-amber-400'
+                            : 'text-emerald-400';
+                          return <span className={`ml-1.5 font-semibold ${colorClass}`}>({pct})</span>;
+                        })()}
+                      </div>
                     </div>
-                    <div className="text-sm font-bold font-mono tabular-nums text-sky-400">
-                      {formatINR(inspectedDonationPoint.totalAmount)}
-                    </div>
-                    <div className="text-[11px] text-slate-500 font-mono tabular-nums">
-                      {inspectedDonationPoint.receiptCount} receipt
-                      {inspectedDonationPoint.receiptCount === 1 ? '' : 's'}
-                    </div>
-                  </div>
-                )}
-
-                {effectiveMode === 'expenses' && inspectedCashFlowPoint && (
-                  <div className="text-left sm:text-right">
-                    <div className="text-[11px] text-slate-400 font-mono">
-                      {inspectedCashFlowPoint.fullLabel}
-                      {inspectedCashFlowPoint.isCurrentMonth ? ' (Current Month)' : ''}
-                    </div>
-                    <div className="text-sm font-bold font-mono tabular-nums text-amber-400">
-                      {formatINR(inspectedCashFlowPoint.expensesAmount)}
-                    </div>
-                    <div className="text-[11px] text-slate-500 font-mono tabular-nums">
-                      {inspectedCashFlowPoint.expenseCount} payment
-                      {inspectedCashFlowPoint.expenseCount === 1 ? '' : 's'}
-                    </div>
-                  </div>
-                )}
+                  )}
 
                 {effectiveMode === 'cashflow' && inspectedCashFlowPoint && (
                   <div className="text-left sm:text-right">
                     <div className="text-[11px] text-slate-400 font-mono">
-                      {inspectedCashFlowPoint.fullLabel}
+                      {inspectedCashFlowPoint.currentFullLabel} vs{' '}
+                      {inspectedCashFlowPoint.previousFullLabel}
                     </div>
                     <div className="text-xs font-mono tabular-nums text-slate-200">
                       <span className="text-emerald-400">
@@ -305,12 +501,16 @@ export const DashboardAnalytics: React.FC<DashboardAnalyticsProps> = ({
                         -{formatINR(inspectedCashFlowPoint.expensesAmount)}
                       </span>
                     </div>
-                    <div
-                      className={`text-[11px] font-mono tabular-nums font-semibold ${
-                        inspectedCashFlowPoint.netAmount >= 0 ? 'text-sky-400' : 'text-rose-400'
-                      }`}
-                    >
-                      Net: {formatINR(inspectedCashFlowPoint.netAmount)}
+                    <div className="text-[11px] font-mono tabular-nums text-slate-400">
+                      Past FY: +{formatCompactINR(inspectedCashFlowPoint.previousCollectionsAmount)} / -
+                      {formatCompactINR(inspectedCashFlowPoint.previousExpensesAmount)} ·{' '}
+                      <span
+                        className={`font-semibold ${
+                          inspectedCashFlowPoint.netAmount >= 0 ? 'text-sky-400' : 'text-rose-400'
+                        }`}
+                      >
+                        Net {formatINR(inspectedCashFlowPoint.netAmount)}
+                      </span>
                     </div>
                   </div>
                 )}
@@ -319,7 +519,7 @@ export const DashboardAnalytics: React.FC<DashboardAnalyticsProps> = ({
           </div>
 
           {isLoading ? (
-            <div className="h-[220px] flex items-end gap-2 px-2 pb-4 pt-6 animate-pulse">
+            <div className="h-[230px] flex items-end gap-2 px-2 pb-4 pt-6 animate-pulse">
               {Array.from({ length: 12 }).map((_, idx) => (
                 <div
                   key={idx}
@@ -329,13 +529,13 @@ export const DashboardAnalytics: React.FC<DashboardAnalyticsProps> = ({
               ))}
             </div>
           ) : maxMonthlyValue === 0 ? (
-            <div className="h-[220px] flex flex-col items-center justify-center text-center px-4 space-y-3">
+            <div className="h-[230px] flex flex-col items-center justify-center text-center px-4 space-y-3">
               <p className="text-xs text-slate-400 max-w-sm">
                 {effectiveMode === 'expenses'
-                  ? `No active church expenses recorded for ${fyLabel} yet. Monthly outflow bars will appear here as expenses are saved.`
+                  ? `No active church expenses recorded for ${fyLabel} or ${previousFyLabel}. Monthly outflow bars and comparison line will appear here as expenses are saved.`
                   : isMember
-                  ? `No contributions recorded for ${fyLabel} yet. Monthly totals from April to March will chart here automatically.`
-                  : `No valid donations recorded for ${fyLabel} yet. Monthly collection bars will appear here as receipts are saved.`}
+                  ? `No contributions recorded for ${fyLabel} or ${previousFyLabel}. Monthly totals from April to March will chart here automatically.`
+                  : `No valid donations recorded for ${fyLabel} or ${previousFyLabel}. Monthly collection bars and past-year comparison will appear here as receipts are saved.`}
               </p>
               {effectiveMode === 'expenses' && onOpenExpenses && (
                 <button
@@ -364,8 +564,8 @@ export const DashboardAnalytics: React.FC<DashboardAnalyticsProps> = ({
                 <svg
                   viewBox={`0 0 ${chartWidth} ${chartHeight}`}
                   role="img"
-                  aria-label={`Monthly ${effectiveMode} trend for ${fyLabel}`}
-                  className="w-full min-w-[460px] h-[220px] select-none"
+                  aria-label={`Monthly ${effectiveMode} trend comparing ${fyLabel} and ${previousFyLabel}`}
+                  className="w-full min-w-[460px] h-[230px] select-none"
                   onMouseLeave={() => setActiveMonthKey(null)}
                 >
                   {yTicks.map((ratio) => {
@@ -396,8 +596,40 @@ export const DashboardAnalytics: React.FC<DashboardAnalyticsProps> = ({
                     );
                   })}
 
+                  {/* Vertical focus guide line */}
+                  {inspectedMonthKey &&
+                    (() => {
+                      const focusedIdx =
+                        effectiveMode === 'cashflow'
+                          ? resolvedCashFlowSeries.findIndex(
+                              (m) => m.currentMonthKey === inspectedMonthKey
+                            )
+                          : effectiveMode === 'expenses'
+                          ? resolvedExpenseSeries.findIndex(
+                              (m) => m.currentMonthKey === inspectedMonthKey
+                            )
+                          : resolvedDonationSeries.findIndex(
+                              (m) => m.currentMonthKey === inspectedMonthKey
+                            );
+                      if (focusedIdx < 0) return null;
+                      const cx = padLeft + slotWidth * focusedIdx + slotWidth / 2;
+                      return (
+                        <line
+                          x1={cx}
+                          y1={padTop}
+                          x2={cx}
+                          y2={padTop + plotHeight}
+                          stroke="#475569"
+                          strokeDasharray="2 2"
+                          strokeWidth={1}
+                          className="pointer-events-none"
+                        />
+                      );
+                    })()}
+
+                  {/* Bars Layer */}
                   {effectiveMode === 'cashflow'
-                    ? monthlyCashFlow.map((point, index) => {
+                    ? resolvedCashFlowSeries.map((point, index) => {
                         const cx = padLeft + slotWidth * index + slotWidth / 2;
                         const colH =
                           point.collectionsAmount > 0
@@ -407,18 +639,18 @@ export const DashboardAnalytics: React.FC<DashboardAnalyticsProps> = ({
                           point.expensesAmount > 0
                             ? Math.max(4, (point.expensesAmount / yAxisMax) * plotHeight)
                             : 0;
-                        const isFocused = inspectedMonthKey === point.monthKey;
+                        const isFocused = inspectedMonthKey === point.currentMonthKey;
 
                         return (
                           <g
-                            key={point.monthKey}
+                            key={point.currentMonthKey}
                             tabIndex={0}
                             role="button"
-                            aria-label={`${point.fullLabel}: Collections ${formatINR(point.collectionsAmount)}, Expenses ${formatINR(point.expensesAmount)}`}
+                            aria-label={`${point.currentFullLabel}: Collections ${formatINR(point.collectionsAmount)}, Expenses ${formatINR(point.expensesAmount)} | ${point.previousFullLabel}: Collections ${formatINR(point.previousCollectionsAmount)}, Expenses ${formatINR(point.previousExpensesAmount)}`}
                             className="cursor-pointer outline-none"
-                            onMouseEnter={() => setActiveMonthKey(point.monthKey)}
-                            onFocus={() => setActiveMonthKey(point.monthKey)}
-                            onClick={() => setActiveMonthKey(point.monthKey)}
+                            onMouseEnter={() => setActiveMonthKey(point.currentMonthKey)}
+                            onFocus={() => setActiveMonthKey(point.currentMonthKey)}
+                            onClick={() => setActiveMonthKey(point.currentMonthKey)}
                           >
                             <rect
                               x={padLeft + slotWidth * index}
@@ -491,34 +723,20 @@ export const DashboardAnalytics: React.FC<DashboardAnalyticsProps> = ({
                         );
                       })
                     : (effectiveMode === 'expenses'
-                        ? monthlyCashFlow.map((m) => ({
-                            monthKey: m.monthKey,
-                            shortLabel: m.shortLabel,
-                            fullLabel: m.fullLabel,
-                            totalAmount: m.expensesAmount,
-                            count: m.expenseCount,
-                            isCurrentMonth: m.isCurrentMonth,
-                          }))
-                        : monthlyTrend.map((m) => ({
-                            monthKey: m.monthKey,
-                            shortLabel: m.shortLabel,
-                            fullLabel: m.fullLabel,
-                            totalAmount: m.totalAmount,
-                            count: m.receiptCount,
-                            isCurrentMonth: m.isCurrentMonth,
-                          }))
+                        ? resolvedExpenseSeries
+                        : resolvedDonationSeries
                       ).map((point, index) => {
                         const cx = padLeft + slotWidth * index + slotWidth / 2;
                         const x = cx - barWidth / 2;
                         const barHeight =
-                          point.totalAmount > 0
-                            ? Math.max(4, (point.totalAmount / yAxisMax) * plotHeight)
+                          point.currentAmount > 0
+                            ? Math.max(4, (point.currentAmount / yAxisMax) * plotHeight)
                             : 0;
                         const y = padTop + plotHeight - barHeight;
-                        const isFocused = inspectedMonthKey === point.monthKey;
+                        const isFocused = inspectedMonthKey === point.currentMonthKey;
 
                         const fillColor =
-                          point.totalAmount === 0
+                          point.currentAmount === 0
                             ? '#1e293b'
                             : effectiveMode === 'expenses'
                             ? isFocused
@@ -534,14 +752,14 @@ export const DashboardAnalytics: React.FC<DashboardAnalyticsProps> = ({
 
                         return (
                           <g
-                            key={point.monthKey}
+                            key={point.currentMonthKey}
                             tabIndex={0}
                             role="button"
-                            aria-label={`${point.fullLabel}: ${formatINR(point.totalAmount)}`}
+                            aria-label={`${point.currentFullLabel}: ${formatINR(point.currentAmount)} vs ${point.previousFullLabel}: ${formatINR(point.previousAmount)}`}
                             className="cursor-pointer outline-none"
-                            onMouseEnter={() => setActiveMonthKey(point.monthKey)}
-                            onFocus={() => setActiveMonthKey(point.monthKey)}
-                            onClick={() => setActiveMonthKey(point.monthKey)}
+                            onMouseEnter={() => setActiveMonthKey(point.currentMonthKey)}
+                            onFocus={() => setActiveMonthKey(point.currentMonthKey)}
+                            onClick={() => setActiveMonthKey(point.currentMonthKey)}
                           >
                             <rect
                               x={padLeft + slotWidth * index}
@@ -550,7 +768,7 @@ export const DashboardAnalytics: React.FC<DashboardAnalyticsProps> = ({
                               height={plotHeight + padBottom}
                               fill="transparent"
                             />
-                            {point.totalAmount === 0 ? (
+                            {point.currentAmount === 0 ? (
                               <rect
                                 x={x}
                                 y={padTop + plotHeight - 2}
@@ -591,20 +809,137 @@ export const DashboardAnalytics: React.FC<DashboardAnalyticsProps> = ({
                           </g>
                         );
                       })}
+
+                  {/* Dashed Line Overlay Layer for Past FY */}
+                  {effectiveMode === 'cashflow' ? (
+                    hasPreviousCashFlowData && (
+                      <g className="pointer-events-none">
+                        <polyline
+                          points={pastCashFlowColPolylinePoints}
+                          fill="none"
+                          stroke="#6ee7b7"
+                          strokeWidth={1.8}
+                          strokeDasharray="5 4"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                          opacity={0.9}
+                        />
+                        <polyline
+                          points={pastCashFlowExpPolylinePoints}
+                          fill="none"
+                          stroke="#fcd34d"
+                          strokeWidth={1.8}
+                          strokeDasharray="5 4"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                          opacity={0.9}
+                        />
+                        {resolvedCashFlowSeries.map((pt, idx) => {
+                          const cx = padLeft + slotWidth * idx + slotWidth / 2;
+                          const isFocused = inspectedMonthKey === pt.currentMonthKey;
+                          const colY = valueToY(pt.previousCollectionsAmount);
+                          const expY = valueToY(pt.previousExpensesAmount);
+                          return (
+                            <g key={`prev-cf-${pt.currentMonthKey}`}>
+                              <circle
+                                cx={cx}
+                                cy={colY}
+                                r={isFocused ? 4 : 2.5}
+                                fill="#6ee7b7"
+                                stroke="#0f172a"
+                                strokeWidth={1.5}
+                              />
+                              <circle
+                                cx={cx}
+                                cy={expY}
+                                r={isFocused ? 4 : 2.5}
+                                fill="#fcd34d"
+                                stroke="#0f172a"
+                                strokeWidth={1.5}
+                              />
+                            </g>
+                          );
+                        })}
+                      </g>
+                    )
+                  ) : (
+                    hasActivePastLine && (
+                      <g className="pointer-events-none">
+                        <polyline
+                          points={singlePastPolylinePoints}
+                          fill="none"
+                          stroke="#e2e8f0"
+                          strokeWidth={2}
+                          strokeDasharray="5 4"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                          opacity={0.92}
+                        />
+                        {(effectiveMode === 'expenses'
+                          ? resolvedExpenseSeries
+                          : resolvedDonationSeries
+                        ).map((pt, idx) => {
+                          const cx = padLeft + slotWidth * idx + slotWidth / 2;
+                          const py = valueToY(pt.previousAmount);
+                          const isFocused = inspectedMonthKey === pt.currentMonthKey;
+                          return (
+                            <circle
+                              key={`prev-${pt.currentMonthKey}`}
+                              cx={cx}
+                              cy={py}
+                              r={isFocused ? 4.5 : 3}
+                              fill={isFocused ? '#f8fafc' : '#cbd5e1'}
+                              stroke="#0f172a"
+                              strokeWidth={1.5}
+                            />
+                          );
+                        })}
+                      </g>
+                    )
+                  )}
                 </svg>
               </div>
 
+              {/* Legend & Summary Footer */}
               <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-800/80 text-[11px] text-slate-400">
                 {effectiveMode === 'cashflow' ? (
                   <>
-                    <div className="flex items-center gap-3">
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
                       <span className="inline-flex items-center gap-1.5">
-                        <span className="w-2 h-2 rounded-sm bg-emerald-500" />
-                        <span>Collections</span>
+                        <span className="w-2.5 h-2.5 rounded-sm bg-emerald-500" />
+                        <span>Collections ({fyLabel})</span>
                       </span>
                       <span className="inline-flex items-center gap-1.5">
-                        <span className="w-2 h-2 rounded-sm bg-amber-500" />
-                        <span>Expenses</span>
+                        <span className="w-2.5 h-2.5 rounded-sm bg-amber-500" />
+                        <span>Expenses ({fyLabel})</span>
+                      </span>
+                      <span className="inline-flex items-center gap-1.5">
+                        <svg width="16" height="6" aria-hidden="true">
+                          <line
+                            x1="0"
+                            y1="3"
+                            x2="16"
+                            y2="3"
+                            stroke="#6ee7b7"
+                            strokeWidth="2"
+                            strokeDasharray="4 3"
+                          />
+                        </svg>
+                        <span>Past Collections</span>
+                      </span>
+                      <span className="inline-flex items-center gap-1.5">
+                        <svg width="16" height="6" aria-hidden="true">
+                          <line
+                            x1="0"
+                            y1="3"
+                            x2="16"
+                            y2="3"
+                            stroke="#fcd34d"
+                            strokeWidth="2"
+                            strokeDasharray="4 3"
+                          />
+                        </svg>
+                        <span>Past Expenses</span>
                       </span>
                     </div>
                     <span className="font-mono tabular-nums text-slate-300">
@@ -616,33 +951,69 @@ export const DashboardAnalytics: React.FC<DashboardAnalyticsProps> = ({
                   </>
                 ) : effectiveMode === 'expenses' ? (
                   <>
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                      <span className="inline-flex items-center gap-1.5">
+                        <span className="w-2.5 h-2.5 rounded-sm bg-amber-500" />
+                        <span>{fyLabel}</span>
+                      </span>
+                      <span className="inline-flex items-center gap-1.5">
+                        <svg width="16" height="6" aria-hidden="true">
+                          <line
+                            x1="0"
+                            y1="3"
+                            x2="16"
+                            y2="3"
+                            stroke="#e2e8f0"
+                            strokeWidth="2"
+                            strokeDasharray="4 3"
+                          />
+                        </svg>
+                        <span>{previousFyLabel} (Dashed)</span>
+                      </span>
+                    </div>
                     <span>
                       Peak Outflow:{' '}
-                      <strong className="text-slate-200 font-mono">
-                        {peakExpenseMonth && peakExpenseMonth.expensesAmount > 0
-                          ? `${peakExpenseMonth.fullLabel} (${formatINR(peakExpenseMonth.expensesAmount)})`
+                      <strong className="text-slate-200 font-mono tabular-nums">
+                        {peakExpenseMonth && peakExpenseMonth.currentAmount > 0
+                          ? `${peakExpenseMonth.currentFullLabel} (${formatINR(
+                              peakExpenseMonth.currentAmount
+                            )})`
                           : '—'}
                       </strong>
-                    </span>
-                    <span className="font-mono tabular-nums text-slate-500">
-                      {totalExpenseEntries} expense entr{totalExpenseEntries === 1 ? 'y' : 'ies'}
                     </span>
                   </>
                 ) : (
                   <>
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                      <span className="inline-flex items-center gap-1.5">
+                        <span className="w-2.5 h-2.5 rounded-sm bg-sky-500" />
+                        <span>{fyLabel}</span>
+                      </span>
+                      <span className="inline-flex items-center gap-1.5">
+                        <svg width="16" height="6" aria-hidden="true">
+                          <line
+                            x1="0"
+                            y1="3"
+                            x2="16"
+                            y2="3"
+                            stroke="#e2e8f0"
+                            strokeWidth="2"
+                            strokeDasharray="4 3"
+                          />
+                        </svg>
+                        <span>{previousFyLabel} (Dashed)</span>
+                      </span>
+                    </div>
                     <span>
                       Peak Month:{' '}
-                      <strong className="text-slate-200 font-mono">
-                        {peakCollectionMonth
-                          ? `${peakCollectionMonth.fullLabel} (${formatINR(peakCollectionMonth.totalAmount)})`
+                      <strong className="text-slate-200 font-mono tabular-nums">
+                        {peakCollectionMonth && peakCollectionMonth.currentAmount > 0
+                          ? `${peakCollectionMonth.currentFullLabel} (${formatINR(
+                              peakCollectionMonth.currentAmount
+                            )})`
                           : '—'}
                       </strong>
                     </span>
-                    {monthlyTrend.some((m) => m.isCurrentMonth) && (
-                      <span className="font-mono tabular-nums text-slate-500">
-                        Current month highlighted in green
-                      </span>
-                    )}
                   </>
                 )}
               </div>
@@ -660,44 +1031,86 @@ export const DashboardAnalytics: React.FC<DashboardAnalyticsProps> = ({
                   <h2>{fyLabel} Net Summary</h2>
                 </div>
                 <p className="text-xs text-slate-400">
-                  Total collections vs. total church expenses
+                  Total collections vs. expenses ({fyLabel} compared with {previousFyLabel})
                 </p>
               </div>
 
               <div className="space-y-3 flex-1">
-                <div className="bg-slate-950 rounded-xl p-3.5 flex items-center justify-between">
+                <div className="bg-slate-950 rounded-xl p-3.5 flex items-center justify-between gap-3">
                   <div>
                     <span className="text-xs text-slate-400 block">Total Collections</span>
-                    <span className="text-[11px] text-slate-500 font-mono tabular-nums">
+                    <span className="text-[11px] text-slate-500 font-mono tabular-nums block">
                       {totalReceipts} valid receipt{totalReceipts === 1 ? '' : 's'}
                     </span>
+                    <span className="text-[11px] text-slate-400 font-mono tabular-nums block mt-0.5">
+                      {previousFyLabel}: {formatINR(previousTotalCollections)}
+                      {formatSignedDeltaPercent(collectionsYoY.percentageChange) && (
+                        <span
+                          className={`ml-1 ${
+                            (collectionsYoY.percentageChange || 0) >= 0
+                              ? 'text-emerald-400'
+                              : 'text-rose-400'
+                          }`}
+                        >
+                          ({formatSignedDeltaPercent(collectionsYoY.percentageChange)})
+                        </span>
+                      )}
+                    </span>
                   </div>
-                  <span className="font-mono tabular-nums font-bold text-sm text-emerald-400">
+                  <span className="font-mono tabular-nums font-bold text-sm text-emerald-400 shrink-0">
                     {formatINR(totalCollections)}
                   </span>
                 </div>
 
-                <div className="bg-slate-950 rounded-xl p-3.5 flex items-center justify-between">
+                <div className="bg-slate-950 rounded-xl p-3.5 flex items-center justify-between gap-3">
                   <div>
                     <span className="text-xs text-slate-400 block">Total Expenses</span>
-                    <span className="text-[11px] text-slate-500 font-mono tabular-nums">
+                    <span className="text-[11px] text-slate-500 font-mono tabular-nums block">
                       {totalExpenseEntries} expense entr{totalExpenseEntries === 1 ? 'y' : 'ies'}
                     </span>
+                    <span className="text-[11px] text-slate-400 font-mono tabular-nums block mt-0.5">
+                      {previousFyLabel}: {formatINR(previousTotalExpenses)}
+                      {formatSignedDeltaPercent(expensesYoY.percentageChange) && (
+                        <span
+                          className={`ml-1 ${
+                            (expensesYoY.percentageChange || 0) <= 0
+                              ? 'text-emerald-400'
+                              : 'text-amber-400'
+                          }`}
+                        >
+                          ({formatSignedDeltaPercent(expensesYoY.percentageChange)})
+                        </span>
+                      )}
+                    </span>
                   </div>
-                  <span className="font-mono tabular-nums font-bold text-sm text-amber-400">
+                  <span className="font-mono tabular-nums font-bold text-sm text-amber-400 shrink-0">
                     {formatINR(totalExpenses)}
                   </span>
                 </div>
 
-                <div className="bg-slate-950 rounded-xl p-3.5 flex items-center justify-between border border-slate-800">
+                <div className="bg-slate-950 rounded-xl p-3.5 flex items-center justify-between gap-3 border border-slate-800">
                   <div>
                     <span className="text-xs text-white font-semibold block">Net FY Balance</span>
-                    <span className="text-[11px] text-slate-500">
+                    <span className="text-[11px] text-slate-500 block">
                       {netFyBalance >= 0 ? 'Surplus position' : 'Deficit position'}
+                    </span>
+                    <span className="text-[11px] text-slate-400 font-mono tabular-nums block mt-0.5">
+                      {previousFyLabel}: {formatINR(prevNetFyBalance)}
+                      {formatSignedDeltaPercent(netYoY.percentageChange) && (
+                        <span
+                          className={`ml-1 ${
+                            (netYoY.percentageChange || 0) >= 0
+                              ? 'text-emerald-400'
+                              : 'text-rose-400'
+                          }`}
+                        >
+                          ({formatSignedDeltaPercent(netYoY.percentageChange)})
+                        </span>
+                      )}
                     </span>
                   </div>
                   <span
-                    className={`font-mono tabular-nums font-bold text-base ${
+                    className={`font-mono tabular-nums font-bold text-base shrink-0 ${
                       netFyBalance >= 0 ? 'text-sky-400' : 'text-rose-400'
                     }`}
                   >
@@ -715,7 +1128,8 @@ export const DashboardAnalytics: React.FC<DashboardAnalyticsProps> = ({
                         {expenseCategoryBreakdown[0].categoryName}
                       </span>
                       <span className="font-mono tabular-nums text-amber-400 font-semibold">
-                        {formatINR(expenseCategoryBreakdown[0].totalAmount)} ({expenseCategoryBreakdown[0].percentage.toFixed(1)}%)
+                        {formatINR(expenseCategoryBreakdown[0].totalAmount)} (
+                        {expenseCategoryBreakdown[0].percentage.toFixed(1)}%)
                       </span>
                     </div>
                   </div>
@@ -896,4 +1310,3 @@ export const DashboardAnalytics: React.FC<DashboardAnalyticsProps> = ({
     </section>
   );
 };
-

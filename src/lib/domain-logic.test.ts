@@ -42,6 +42,10 @@ import {
   validateBroadcastInput,
   mergeFinancialYearOptions,
   splitIntoGraphemeClusters,
+  computeYearOverYearDelta,
+  buildMonthlyDonationComparison,
+  buildMonthlyExpenseComparison,
+  buildMonthlyCashFlowComparison,
 } from './domain-logic';
 import { fetchAllPages } from './supabase-pagination';
 
@@ -1264,4 +1268,86 @@ test('fetchAllPages iterates past 1000-row limits until final short page', async
     { from: 2000, to: 2999 },
   ]);
 });
+
+test('computeYearOverYearDelta handles growth, decline, zero baseline, and negative prior net balance', () => {
+  const growth = computeYearOverYearDelta(12500, 10000);
+  assert.equal(growth.difference, 2500);
+  assert.equal(growth.percentageChange, 25);
+
+  const decline = computeYearOverYearDelta(7500, 10000);
+  assert.equal(decline.difference, -2500);
+  assert.equal(decline.percentageChange, -25);
+
+  const zeroBase = computeYearOverYearDelta(5000, 0);
+  assert.equal(zeroBase.difference, 5000);
+  assert.equal(zeroBase.percentageChange, null);
+
+  const negativeBase = computeYearOverYearDelta(500, -1000);
+  assert.equal(negativeBase.difference, 1500);
+  assert.equal(negativeBase.percentageChange, 150);
+});
+
+test('Dashboard comparison builders pair Apr-Mar months between selected FY and previous FY accurately', () => {
+  const currDonations = [
+    { donation_date: '2026-04-05T10:00:00Z', amount: 1500, deleted_at: null },
+    { donation_date: '2027-01-20', amount: 2400, deleted_at: null },
+    { donation_date: '2027-01-25', amount: 9999, deleted_at: '2027-01-26T00:00:00Z' },
+  ];
+  const prevDonations = [
+    { donation_date: '2025-04-12', amount: 1000, deleted_at: null },
+    { donation_date: '2026-01-15', amount: 3000, deleted_at: null },
+  ];
+
+  const donComp = buildMonthlyDonationComparison(
+    currDonations,
+    prevDonations,
+    2026,
+    '2026-11-28'
+  );
+  assert.equal(donComp.length, 12);
+  // April (index 0): 2026-04 vs 2025-04
+  assert.equal(donComp[0].shortLabel, 'Apr');
+  assert.equal(donComp[0].currentFullLabel, 'Apr 2026');
+  assert.equal(donComp[0].previousFullLabel, 'Apr 2025');
+  assert.equal(donComp[0].currentAmount, 1500);
+  assert.equal(donComp[0].previousAmount, 1000);
+  assert.equal(donComp[0].percentageChange, 50);
+
+  // January (index 9): 2027-01 vs 2026-01
+  assert.equal(donComp[9].shortLabel, 'Jan');
+  assert.equal(donComp[9].currentFullLabel, 'Jan 2027');
+  assert.equal(donComp[9].previousFullLabel, 'Jan 2026');
+  assert.equal(donComp[9].currentAmount, 2400);
+  assert.equal(donComp[9].previousAmount, 3000);
+  assert.equal(donComp[9].percentageChange, -20);
+
+  const currExpenses = [{ expense_date: '2026-04-18', amount: 800, deleted_at: null }];
+  const prevExpenses = [{ expense_date: '2025-04-10', amount: 500, deleted_at: null }];
+
+  const expComp = buildMonthlyExpenseComparison(
+    currExpenses,
+    prevExpenses,
+    2026,
+    '2026-11-28'
+  );
+  assert.equal(expComp[0].currentAmount, 800);
+  assert.equal(expComp[0].previousAmount, 500);
+  assert.equal(expComp[0].percentageChange, 60);
+
+  const cfComp = buildMonthlyCashFlowComparison(
+    currDonations,
+    currExpenses,
+    prevDonations,
+    prevExpenses,
+    2026,
+    '2026-11-28'
+  );
+  assert.equal(cfComp[0].collectionsAmount, 1500);
+  assert.equal(cfComp[0].expensesAmount, 800);
+  assert.equal(cfComp[0].netAmount, 700);
+  assert.equal(cfComp[0].previousCollectionsAmount, 1000);
+  assert.equal(cfComp[0].previousExpensesAmount, 500);
+  assert.equal(cfComp[0].previousNetAmount, 500);
+});
+
 
