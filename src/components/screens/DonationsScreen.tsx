@@ -1,13 +1,17 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { useAuth } from '../../context/AuthContext';
 import { supabase } from '../../lib/supabase';
+import { fetchAllPages } from '../../lib/supabase-pagination';
 import type { Donation, DonationRevision, DonationCategory, ReceivingAccount, PaymentMethod } from '../../types/database';
 import {
   formatINR,
   formatReceiptDisplay,
   matchesReceiptSearch,
-  getFinancialYearOptions,
-  formatSmsMessage,
+  getFinancialYear,
+  mergeFinancialYearOptions,
+  isDateWithinRange,
+  formatIndianDisplayDate,
+  extractSupabaseErrorMessage,
   buildFullReceiptNumber,
   sanitizeReceiptDigitsInput,
   extractReceiptSuffixDigits,
@@ -17,18 +21,13 @@ import { ReasonModal, Modal } from '../common/Modals';
 import {
   Receipt,
   Search,
-  Filter,
   Eye,
   Edit3,
   Trash2,
-  Calendar,
-  IndianRupee,
-  AlertTriangle,
+  AlertCircle,
   History,
   CheckCircle,
   XCircle,
-  MessageSquare,
-  ArrowRight,
   Layers,
 } from 'lucide-react';
 
@@ -40,13 +39,29 @@ export const DonationsScreen: React.FC = () => {
   const [accounts, setAccounts] = useState<ReceivingAccount[]>([]);
   const [isLoading, setIsLoading] = useState(true);
 
-  // Filters
-  const [selectedFy, setSelectedFy] = useState(getFinancialYearOptions()[0].fyCode);
+  const activeCurrentFy = useMemo(() => getFinancialYear(new Date()), []);
+  const [discoveredFyInputs, setDiscoveredFyInputs] = useState<string[]>([]);
+  const fyOptions = useMemo(
+    () => mergeFinancialYearOptions(7, discoveredFyInputs),
+    [discoveredFyInputs]
+  );
+
+  // Filters (default to current Indian Financial Year)
+  const [selectedFy, setSelectedFy] = useState<string>(() => getFinancialYear(new Date()).fyCode);
   const [searchReceipt, setSearchReceipt] = useState('');
   const [selectedCategoryId, setSelectedCategoryId] = useState('');
   const [selectedAccountId, setSelectedAccountId] = useState('');
   const [selectedPaymentMethod, setSelectedPaymentMethod] = useState('');
   const [includeCancelled, setIncludeCancelled] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
+
+  const selectedFyInfo = useMemo(
+    () =>
+      selectedFy === 'all'
+        ? null
+        : fyOptions.find((f) => f.fyCode === selectedFy) || fyOptions[0] || activeCurrentFy,
+    [selectedFy, fyOptions, activeCurrentFy]
+  );
 
   // Selected Donation for Details Modal
   const [selectedDonation, setSelectedDonation] = useState<Donation | null>(null);
@@ -84,52 +99,120 @@ export const DonationsScreen: React.FC = () => {
 
   const canEditOrCancel = isPlatformAdmin || activeRole === 'admin' || activeRole === 'accountant';
 
-  const fetchDonations = async () => {
-    if (!supabase || !activeChurch) return;
-    setIsLoading(true);
+  // Reset selected FY and discovered bounds when active church changes
+  useEffect(() => {
+    setSelectedFy(getFinancialYear(new Date()).fyCode);
+    setDiscoveredFyInputs([]);
+  }, [activeChurch?.id]);
+
+  // Discover earliest & latest donation dates so every church Financial Year appears in the filter
+  const discoverChurchFinancialYears = useCallback(async () => {
+    if (!supabase || !activeChurch) {
+      setDiscoveredFyInputs([]);
+      return;
+    }
 
     try {
-      let query = supabase
-        .from('donations')
-        .select(`
-          *,
-          member:members(*),
-          category:donation_categories(*),
-          receiving_account:receiving_accounts(*)
-        `)
-        .eq('church_id', activeChurch.id)
-        .order('donation_date', { ascending: false });
+      const [{ data: minRows }, { data: maxRows }] = await Promise.all([
+        supabase
+          .from('donations')
+          .select('donation_date, financial_year')
+          .eq('church_id', activeChurch.id)
+          .order('donation_date', { ascending: true })
+          .limit(1),
+        supabase
+          .from('donations')
+          .select('donation_date, financial_year')
+          .eq('church_id', activeChurch.id)
+          .order('donation_date', { ascending: false })
+          .limit(1),
+      ]);
 
-      if (!includeCancelled) {
-        query = query.is('deleted_at', null);
+      const discovered: string[] = [];
+      for (const row of [...(minRows || []), ...(maxRows || [])]) {
+        if (row?.donation_date) discovered.push(row.donation_date);
+        if (row?.financial_year) discovered.push(row.financial_year);
       }
+      setDiscoveredFyInputs(discovered);
+    } catch (err) {
+      console.error('Error discovering donation financial years:', err);
+    }
+  }, [activeChurch]);
 
-      const { data, error } = await query;
-      if (error) throw error;
-      setDonations((data || []) as Donation[]);
+  useEffect(() => {
+    void discoverChurchFinancialYears();
+  }, [discoverChurchFinancialYears]);
 
-      // Lookups
-      const { data: catData } = await supabase
-        .from('donation_categories')
-        .select('*')
-        .eq('church_id', activeChurch.id);
+  const fetchDonations = useCallback(async () => {
+    if (!supabase || !activeChurch) {
+      setDonations([]);
+      setIsLoading(false);
+      return;
+    }
+
+    const client = supabase;
+    setIsLoading(true);
+    setLoadError(null);
+
+    try {
+      const [allDonations, { data: catData, error: catErr }, { data: accData, error: accErr }] =
+        await Promise.all([
+          fetchAllPages<Donation>((from, to) => {
+            let query = client
+              .from('donations')
+              .select(`
+                *,
+                member:members(*),
+                category:donation_categories(*),
+                receiving_account:receiving_accounts(*)
+              `)
+              .eq('church_id', activeChurch.id)
+              .order('donation_date', { ascending: false })
+              .order('created_at', { ascending: false })
+              .order('id', { ascending: true })
+              .range(from, to);
+
+            if (!includeCancelled) {
+              query = query.is('deleted_at', null);
+            }
+            if (selectedFyInfo) {
+              query = query
+                .gte('donation_date', selectedFyInfo.startDate)
+                .lte('donation_date', selectedFyInfo.endDate);
+            }
+            return query;
+          }),
+          client
+            .from('donation_categories')
+            .select('*')
+            .eq('church_id', activeChurch.id)
+            .order('name'),
+          client
+            .from('receiving_accounts')
+            .select('*')
+            .eq('church_id', activeChurch.id)
+            .order('account_name'),
+        ]);
+
+      if (catErr) throw catErr;
+      if (accErr) throw accErr;
+
+      setDonations(allDonations);
       if (catData) setCategories(catData as DonationCategory[]);
-
-      const { data: accData } = await supabase
-        .from('receiving_accounts')
-        .select('*')
-        .eq('church_id', activeChurch.id);
       if (accData) setAccounts(accData as ReceivingAccount[]);
     } catch (err: unknown) {
       console.error('Error fetching donations:', err);
+      setLoadError(
+        extractSupabaseErrorMessage(err, 'Failed to load donation registry records.')
+      );
     } finally {
       setIsLoading(false);
     }
-  };
+  }, [activeChurch, includeCancelled, selectedFyInfo]);
 
   useEffect(() => {
-    fetchDonations();
-  }, [activeChurch, includeCancelled]);
+    void fetchDonations();
+  }, [fetchDonations]);
 
   // Open Details Modal and fetch revisions
   const handleOpenDetails = async (donation: Donation) => {
@@ -247,7 +330,7 @@ export const DonationsScreen: React.FC = () => {
 
       setIsCorrectModalOpen(false);
       setSelectedDonation(null);
-      await fetchDonations();
+      await Promise.all([fetchDonations(), discoverChurchFinancialYears()]);
     } catch (err: unknown) {
       const msg =
         err instanceof Error
@@ -285,8 +368,14 @@ export const DonationsScreen: React.FC = () => {
     }
   };
 
-  // Filtered List
+  // Filtered List (enforces inclusive Indian FY Apr-Mar boundary on normalized date)
   const filteredDonations = donations.filter((d) => {
+    if (
+      selectedFyInfo &&
+      !isDateWithinRange(d.donation_date, selectedFyInfo.startDate, selectedFyInfo.endDate)
+    ) {
+      return false;
+    }
     if (searchReceipt && !matchesReceiptSearch(d.receipt_number, searchReceipt)) {
       return false;
     }
@@ -301,6 +390,10 @@ export const DonationsScreen: React.FC = () => {
     }
     return true;
   });
+
+  const hasSecondaryFilters = Boolean(
+    searchReceipt || selectedCategoryId || selectedAccountId || selectedPaymentMethod
+  );
 
   const activeTotal = filteredDonations
     .filter((d) => !d.deleted_at)
@@ -341,7 +434,22 @@ export const DonationsScreen: React.FC = () => {
 
       {/* Filter Bar */}
       <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-3">
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 text-xs">
+          {/* Financial Year Filter */}
+          <select
+            aria-label="Financial Year"
+            value={selectedFy === 'all' ? 'all' : selectedFyInfo?.fyCode || activeCurrentFy.fyCode}
+            onChange={(e) => setSelectedFy(e.target.value)}
+            className="bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-white font-mono focus:outline-none focus:border-sky-500 cursor-pointer"
+          >
+            {fyOptions.map((fy) => (
+              <option key={fy.fyCode} value={fy.fyCode}>
+                {fy.label}
+              </option>
+            ))}
+            <option value="all">All Financial Years</option>
+          </select>
+
           {/* Search Receipt */}
           <div className="relative">
             <Search className="w-4 h-4 text-slate-500 absolute left-3 top-2.5" />
@@ -356,6 +464,7 @@ export const DonationsScreen: React.FC = () => {
 
           {/* Category Filter */}
           <select
+            aria-label="Donation Category"
             value={selectedCategoryId}
             onChange={(e) => setSelectedCategoryId(e.target.value)}
             className="bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-white focus:outline-none focus:border-sky-500"
@@ -370,6 +479,7 @@ export const DonationsScreen: React.FC = () => {
 
           {/* Account Filter */}
           <select
+            aria-label="Receiving Account"
             value={selectedAccountId}
             onChange={(e) => setSelectedAccountId(e.target.value)}
             className="bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-white focus:outline-none focus:border-sky-500"
@@ -384,6 +494,7 @@ export const DonationsScreen: React.FC = () => {
 
           {/* Payment Method Filter */}
           <select
+            aria-label="Payment Method"
             value={selectedPaymentMethod}
             onChange={(e) => setSelectedPaymentMethod(e.target.value)}
             className="bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-white focus:outline-none focus:border-sky-500"
@@ -397,8 +508,8 @@ export const DonationsScreen: React.FC = () => {
           </select>
         </div>
 
-        {/* Toggle Cancelled Records */}
-        <div className="flex items-center justify-between pt-2 border-t border-slate-800/80 text-xs text-slate-400">
+        {/* Toggle Cancelled Records & Active Financial Year Window */}
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-800/80 text-xs text-slate-400">
           <label className="flex items-center gap-2 cursor-pointer select-none">
             <input
               type="checkbox"
@@ -408,11 +519,27 @@ export const DonationsScreen: React.FC = () => {
             />
             <span>Include Cancelled / Deleted records</span>
           </label>
-          <span className="text-[11px] text-slate-500 font-mono">
-            Cancelled records are excluded from active totals
+          <span className="text-[11px] text-slate-400 font-mono tabular-nums">
+            {selectedFyInfo
+              ? `${selectedFyInfo.label} · ${formatIndianDisplayDate(
+                  selectedFyInfo.startDate
+                )} – ${formatIndianDisplayDate(selectedFyInfo.endDate)}`
+              : 'All recorded dates'}
+            {' · '}
+            <span className="text-slate-500">Cancelled excluded from totals</span>
           </span>
         </div>
       </div>
+
+      {loadError && (
+        <div
+          role="alert"
+          className="bg-rose-950/50 border border-rose-800/80 text-rose-200 rounded-2xl px-4 py-3 text-xs flex items-center gap-2.5"
+        >
+          <AlertCircle className="w-4 h-4 text-rose-400 shrink-0" />
+          <span>{loadError}</span>
+        </div>
+      )}
 
       {/* Table */}
       <div className="bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden shadow-xl">
@@ -439,8 +566,39 @@ export const DonationsScreen: React.FC = () => {
                 </tr>
               ) : filteredDonations.length === 0 ? (
                 <tr>
-                  <td colSpan={8} className="py-8 text-center text-slate-500">
-                    No donations match the current filter criteria.
+                  <td colSpan={8} className="py-8 text-center text-slate-400 space-y-2.5">
+                    <div>
+                      No donations found for{' '}
+                      <strong className="text-slate-200">
+                        {selectedFyInfo ? selectedFyInfo.label : 'All Financial Years'}
+                      </strong>{' '}
+                      matching the current filters.
+                    </div>
+                    <div className="flex flex-wrap items-center justify-center gap-2">
+                      {hasSecondaryFilters && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSearchReceipt('');
+                            setSelectedCategoryId('');
+                            setSelectedAccountId('');
+                            setSelectedPaymentMethod('');
+                          }}
+                          className="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-lg text-[11px] font-medium cursor-pointer"
+                        >
+                          Clear Filters
+                        </button>
+                      )}
+                      {selectedFy !== 'all' && (
+                        <button
+                          type="button"
+                          onClick={() => setSelectedFy('all')}
+                          className="px-3 py-1.5 bg-sky-600 hover:bg-sky-500 text-white rounded-lg text-[11px] font-medium cursor-pointer"
+                        >
+                          Show All Financial Years
+                        </button>
+                      )}
+                    </div>
                   </td>
                 </tr>
               ) : (
