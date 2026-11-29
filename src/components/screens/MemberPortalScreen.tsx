@@ -16,6 +16,8 @@ import {
 import type { MemberPortalPayload } from '../../types/database';
 import {
   formatINR,
+  formatReceiptDisplay,
+  matchesReceiptSearch,
   GENDER_LABELS,
   getFinancialYear,
   getFinancialYearOptions,
@@ -120,7 +122,7 @@ export const MemberPortalScreen: React.FC<MemberPortalScreenProps> = ({
       }
       if (!query) return true;
       return (
-        d.receipt_number.toLowerCase().includes(query) ||
+        matchesReceiptSearch(d.receipt_number, query) ||
         d.category_name.toLowerCase().includes(query) ||
         d.payment_method.toLowerCase().includes(query) ||
         d.receiving_account_name.toLowerCase().includes(query) ||
@@ -624,7 +626,7 @@ export const MemberPortalScreen: React.FC<MemberPortalScreenProps> = ({
                         {d.donation_date}
                       </td>
                       <td className="py-3.5 px-4 font-mono tabular-nums font-semibold text-sky-400 whitespace-nowrap">
-                        {d.receipt_number}
+                        {formatReceiptDisplay(d.receipt_number)}
                       </td>
                       <td className="py-3.5 px-4">
                         <div className="text-white font-medium">{d.category_name}</div>

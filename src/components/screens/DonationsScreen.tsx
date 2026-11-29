@@ -4,6 +4,8 @@ import { supabase } from '../../lib/supabase';
 import type { Donation, DonationRevision, DonationCategory, ReceivingAccount, PaymentMethod } from '../../types/database';
 import {
   formatINR,
+  formatReceiptDisplay,
+  matchesReceiptSearch,
   getFinancialYearOptions,
   formatSmsMessage,
   buildFullReceiptNumber,
@@ -285,7 +287,7 @@ export const DonationsScreen: React.FC = () => {
 
   // Filtered List
   const filteredDonations = donations.filter((d) => {
-    if (searchReceipt && !d.receipt_number.toLowerCase().includes(searchReceipt.toLowerCase())) {
+    if (searchReceipt && !matchesReceiptSearch(d.receipt_number, searchReceipt)) {
       return false;
     }
     if (selectedCategoryId && d.category_id !== selectedCategoryId) {
@@ -451,8 +453,8 @@ export const DonationsScreen: React.FC = () => {
                         isDeleted ? 'bg-red-950/10 text-slate-400' : ''
                       }`}
                     >
-                      <td className="py-3 px-4 font-mono font-semibold text-sky-300">
-                        {d.receipt_number}
+                      <td className="py-3 px-4 font-mono font-semibold text-sky-300 whitespace-nowrap">
+                        {formatReceiptDisplay(d.receipt_number)}
                       </td>
                       <td className="py-3 px-4 font-mono text-slate-400">
                         {d.donation_date}
@@ -536,7 +538,7 @@ export const DonationsScreen: React.FC = () => {
         <Modal
           isOpen={Boolean(selectedDonation)}
           onClose={() => setSelectedDonation(null)}
-          title={`Donation Details: ${selectedDonation.receipt_number}`}
+          title={`Donation Details: Receipt #${formatReceiptDisplay(selectedDonation.receipt_number)}`}
           maxWidth="lg"
         >
           <div className="space-y-5 text-xs">
@@ -545,7 +547,7 @@ export const DonationsScreen: React.FC = () => {
               <div>
                 <span className="text-slate-500 block">Receipt Number</span>
                 <span className="font-mono font-bold text-sky-400 text-sm">
-                  {selectedDonation.receipt_number}
+                  {formatReceiptDisplay(selectedDonation.receipt_number)}
                 </span>
               </div>
               <div>

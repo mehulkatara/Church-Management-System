@@ -9,6 +9,8 @@ import {
   validateNumericReceiptSuffix,
   buildFullReceiptNumber,
   extractReceiptSuffixDigits,
+  formatReceiptDisplay,
+  matchesReceiptSearch,
   calculateRankings,
   validateMemberStatusChange,
   checkRolePermission,
@@ -102,6 +104,16 @@ test('Automatic receipt prefix uses church code and financial year from donation
 
   assert.equal(extractReceiptSuffixDigits('GBC-CHN/2026-27/0142'), '142');
   assert.equal(extractReceiptSuffixDigits('REC-0055'), '55');
+
+  assert.equal(formatReceiptDisplay('GBC-CHN/2026-27/0142'), '142');
+  assert.equal(formatReceiptDisplay('CHURCH/2023-24/7'), '7');
+  assert.equal(formatReceiptDisplay('REC-0055'), '55');
+  assert.equal(formatReceiptDisplay('CUSTOM-REF'), 'CUSTOM-REF');
+  assert.equal(formatReceiptDisplay(''), '');
+
+  assert.equal(matchesReceiptSearch('GBC-CHN/2026-27/0142', '142'), true);
+  assert.equal(matchesReceiptSearch('GBC-CHN/2026-27/0142', 'gbc-chn/2026-27/0142'), true);
+  assert.equal(matchesReceiptSearch('GBC-CHN/2026-27/0142', '999'), false);
 });
 
 test('Competition ranking logic: 1, 2, 2, 4 ties and active-only member filtering', () => {

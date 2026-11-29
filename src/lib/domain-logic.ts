@@ -179,6 +179,40 @@ export function extractReceiptSuffixDigits(fullReceipt: string | null | undefine
 }
 
 /**
+ * Formats a canonical stored receipt number (e.g., "GBC-CHN/2026-27/142")
+ * for clean UI and report display by stripping the church/FY prefix ("142").
+ * Falls back to trimmed text if no trailing numeric segment exists.
+ */
+export function formatReceiptDisplay(rawReceipt: string | null | undefined): string {
+  if (!rawReceipt || typeof rawReceipt !== 'string') return '';
+  const trimmed = rawReceipt.trim();
+  if (!trimmed) return '';
+  const suffixDigits = extractReceiptSuffixDigits(trimmed);
+  if (suffixDigits) return suffixDigits;
+  if (trimmed.includes('/')) {
+    const tail = trimmed.slice(trimmed.lastIndexOf('/') + 1).trim();
+    if (tail) return tail;
+  }
+  return trimmed;
+}
+
+/**
+ * Matches a search query against either the canonical stored receipt number
+ * (e.g., "GBC-CHN/2026-27/142") or its short displayed number ("142").
+ */
+export function matchesReceiptSearch(
+  rawReceipt: string | null | undefined,
+  rawQuery: string | null | undefined
+): boolean {
+  const query = (rawQuery || '').trim().toLowerCase();
+  if (!query) return true;
+  if (!rawReceipt || typeof rawReceipt !== 'string') return false;
+  const canonical = rawReceipt.trim().toLowerCase();
+  const display = formatReceiptDisplay(rawReceipt).toLowerCase();
+  return canonical.includes(query) || display.includes(query);
+}
+
+/**
  * Validates a full receipt number string.
  */
 export function validateReceiptNumber(raw: string | undefined | null): {

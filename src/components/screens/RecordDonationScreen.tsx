@@ -6,6 +6,7 @@ import {
   getFinancialYear,
   buildFullReceiptNumber,
   sanitizeReceiptDigitsInput,
+  formatReceiptDisplay,
   formatSmsMessage,
   formatINR,
 } from '../../lib/domain-logic';
@@ -351,7 +352,7 @@ export const RecordDonationScreen: React.FC<RecordDonationScreenProps> = ({ onDo
             <div className="flex items-center justify-between border-b border-slate-800 pb-3">
               <span className="text-xs text-slate-400 font-mono">Receipt Number:</span>
               <span className="font-mono font-bold text-base text-sky-400 tracking-wider">
-                {savedDonation.receiptNumber}
+                {formatReceiptDisplay(savedDonation.receiptNumber)}
               </span>
             </div>
 
@@ -456,7 +457,7 @@ export const RecordDonationScreen: React.FC<RecordDonationScreenProps> = ({ onDo
               className="flex-1 bg-slate-800 hover:bg-slate-700 text-sky-300 font-semibold text-xs py-3 px-4 rounded-xl border border-slate-700 flex items-center justify-center gap-2 transition-colors cursor-pointer"
             >
               <PlusCircle className="w-4 h-4 shrink-0" />
-              <span>Add Another to {savedDonation.receiptNumber}</span>
+              <span>Add Another to {formatReceiptDisplay(savedDonation.receiptNumber)}</span>
             </button>
             <button
               type="button"

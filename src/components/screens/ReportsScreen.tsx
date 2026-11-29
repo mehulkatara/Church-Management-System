@@ -12,6 +12,7 @@ import type {
 import {
   mergeFinancialYearOptions,
   formatINR,
+  formatReceiptDisplay,
   sanitizeExcelCell,
   buildExpenseCategoryBreakdown,
   buildMonthlyCashFlowTrend,
@@ -529,15 +530,15 @@ export const ReportsScreen: React.FC = () => {
         ];
       } else {
         columns = [
-          { header: 'Receipt #', widthMm: 33, align: 'left' },
+          { header: 'Receipt #', widthMm: 20, align: 'left' },
           { header: 'Date', widthMm: 22, align: 'left' },
-          { header: 'Member', widthMm: 48, align: 'left' },
-          { header: 'Category', widthMm: 36, align: 'left' },
+          { header: 'Member', widthMm: 56, align: 'left' },
+          { header: 'Category', widthMm: 41, align: 'left' },
           { header: 'Method', widthMm: 22, align: 'left' },
           { header: 'Amount (INR)', widthMm: 25, align: 'right' },
         ];
         rows = filteredDonations.map((d) => [
-          d.receipt_number,
+          formatReceiptDisplay(d.receipt_number),
           d.donation_date,
           d.member?.full_name || 'Member',
           d.category?.name || 'Category',
@@ -624,7 +625,7 @@ export const ReportsScreen: React.FC = () => {
         });
       } else {
         exportRows = filteredDonations.map((d) => ({
-          'Receipt Number': sanitizeExcelCell(String(d.receipt_number)),
+          'Receipt Number': sanitizeExcelCell(formatReceiptDisplay(String(d.receipt_number))),
           'Donation Date': sanitizeExcelCell(d.donation_date),
           'Member Number': sanitizeExcelCell(d.member?.member_number || ''),
           'Member Name': sanitizeExcelCell(d.member?.full_name || ''),
@@ -1104,8 +1105,8 @@ export const ReportsScreen: React.FC = () => {
                 ) : (
                   filteredDonations.map((d) => (
                     <tr key={d.id} className="hover:bg-slate-800/40">
-                      <td className="py-2.5 px-4 font-mono font-medium text-sky-400">
-                        {d.receipt_number}
+                      <td className="py-2.5 px-4 font-mono font-medium text-sky-400 whitespace-nowrap">
+                        {formatReceiptDisplay(d.receipt_number)}
                       </td>
                       <td className="py-2.5 px-4 font-mono tabular-nums text-slate-400">
                         {d.donation_date}

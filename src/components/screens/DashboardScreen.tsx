@@ -5,6 +5,7 @@ import type { ScreenId } from '../common/Sidebar';
 import {
   getFinancialYear,
   formatINR,
+  formatReceiptDisplay,
   calculateRankings,
   computeCurrentMonthSummary,
   buildMonthlyFyTrend,
@@ -515,8 +516,8 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({ onNavigate }) 
                 ) : (
                   recentDonations.map((d) => (
                     <tr key={d.id} className="hover:bg-slate-800/40">
-                      <td className="py-2.5 px-4 font-mono font-medium text-sky-400">
-                        {d.receipt_number}
+                      <td className="py-2.5 px-4 font-mono font-medium text-sky-400 whitespace-nowrap">
+                        {formatReceiptDisplay(d.receipt_number)}
                       </td>
                       <td className="py-2.5 px-4 font-mono tabular-nums text-slate-400">
                         {d.donation_date}
