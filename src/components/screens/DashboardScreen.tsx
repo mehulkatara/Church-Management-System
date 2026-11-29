@@ -2,11 +2,16 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { useAuth } from '../../context/AuthContext';
 import { supabase } from '../../lib/supabase';
 import { fetchAllPages } from '../../lib/supabase-pagination';
+import {
+  discoverDonationFinancialYearInputs,
+  discoverExpenseFinancialYearInputs,
+} from '../../lib/financial-year-discovery';
 import type { ScreenId } from '../common/Sidebar';
 import {
   getFinancialYear,
   buildFinancialYearInfo,
-  mergeFinancialYearOptions,
+  buildDynamicFinancialYearOptions,
+  resolveActiveFinancialYearSelection,
   isDateWithinRange,
   formatIndianDisplayDate,
   formatINR,
@@ -74,10 +79,11 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({ onNavigate }) 
   const activeCurrentFy = useMemo(() => getFinancialYear(new Date()), []);
   const [discoveredFyInputs, setDiscoveredFyInputs] = useState<string[]>([]);
   const fyOptions = useMemo(
-    () => mergeFinancialYearOptions(7, discoveredFyInputs),
+    () => buildDynamicFinancialYearOptions(discoveredFyInputs),
     [discoveredFyInputs]
   );
   const [selectedFy, setSelectedFy] = useState(() => getFinancialYear(new Date()).fyCode);
+  const hasUserSelectedFyRef = React.useRef(false);
 
   const selectedFyInfo = useMemo(
     () => fyOptions.find((f) => f.fyCode === selectedFy) || fyOptions[0] || activeCurrentFy,
@@ -118,13 +124,14 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({ onNavigate }) 
     activeRole === 'admin' || activeRole === 'accountant' || isPlatformAdmin;
   const isMember = activeRole === 'member';
 
-  // Reset selected FY to current Indian Financial Year when switching churches
+  // Reset selected FY and manual override when switching churches
   useEffect(() => {
+    hasUserSelectedFyRef.current = false;
     setSelectedFy(getFinancialYear(new Date()).fyCode);
     setDiscoveredFyInputs([]);
   }, [activeChurch?.id]);
 
-  // Discover earliest & latest church donation/expense dates so every active FY appears in selector
+  // Discover exact distinct Financial Years that have active DB records for this church/role
   useEffect(() => {
     if (!supabase || !activeChurch) {
       setDiscoveredFyInputs([]);
@@ -147,55 +154,38 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({ onNavigate }) 
           memberLinkId = linkData?.member_id || null;
         }
 
-        const buildDonationBoundQuery = (ascending: boolean) => {
-          let q = client
-            .from('donations')
-            .select('donation_date, financial_year')
-            .eq('church_id', activeChurch.id)
-            .is('deleted_at', null);
-          if (isMember && memberLinkId) {
-            q = q.eq('member_id', memberLinkId);
-          }
-          return q.order('donation_date', { ascending }).limit(1);
-        };
-
-        const [{ data: minDon }, { data: maxDon }] =
+        const donationFyPromise =
           isMember && !memberLinkId
-            ? [{ data: [] }, { data: [] }]
-            : await Promise.all([buildDonationBoundQuery(true), buildDonationBoundQuery(false)]);
+            ? Promise.resolve<string[]>([])
+            : discoverDonationFinancialYearInputs(client, activeChurch.id, {
+                includeCancelled: false,
+                memberId: isMember ? memberLinkId : null,
+              });
 
-        const discovered: string[] = [];
-        for (const row of [...(minDon || []), ...(maxDon || [])]) {
-          if (row?.donation_date) discovered.push(row.donation_date);
-          if (row?.financial_year) discovered.push(row.financial_year);
-        }
+        const expenseFyPromise = isAdminOrAccountant
+          ? discoverExpenseFinancialYearInputs(client, activeChurch.id, {
+              includeCancelled: false,
+            })
+          : Promise.resolve<string[]>([]);
 
-        if (isAdminOrAccountant) {
-          const [{ data: minExp }, { data: maxExp }] = await Promise.all([
-            client
-              .from('expenses')
-              .select('expense_date, financial_year')
-              .eq('church_id', activeChurch.id)
-              .is('deleted_at', null)
-              .order('expense_date', { ascending: true })
-              .limit(1),
-            client
-              .from('expenses')
-              .select('expense_date, financial_year')
-              .eq('church_id', activeChurch.id)
-              .is('deleted_at', null)
-              .order('expense_date', { ascending: false })
-              .limit(1),
-          ]);
+        const [donationFys, expenseFys] = await Promise.all([
+          donationFyPromise,
+          expenseFyPromise,
+        ]);
 
-          for (const row of [...(minExp || []), ...(maxExp || [])]) {
-            if (row?.expense_date) discovered.push(row.expense_date);
-            if (row?.financial_year) discovered.push(row.financial_year);
-          }
-        }
+        const combinedInputs = Array.from(new Set([...donationFys, ...expenseFys]));
 
         if (!cancelled) {
-          setDiscoveredFyInputs(discovered);
+          setDiscoveredFyInputs(combinedInputs);
+          const nextOptions = buildDynamicFinancialYearOptions(combinedInputs);
+          setSelectedFy((prev) =>
+            resolveActiveFinancialYearSelection({
+              currentSelection: prev,
+              hasUserSelected: hasUserSelectedFyRef.current,
+              fyOptions: nextOptions,
+              discoveredFyInputs: combinedInputs,
+            })
+          );
         }
       } catch (err) {
         console.error('Dashboard FY discovery error:', err);
@@ -613,7 +603,10 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({ onNavigate }) 
             <select
               aria-label="Financial Year"
               value={selectedFyInfo.fyCode}
-              onChange={(e) => setSelectedFy(e.target.value)}
+              onChange={(e) => {
+                hasUserSelectedFyRef.current = true;
+                setSelectedFy(e.target.value);
+              }}
               className="bg-transparent text-white font-mono font-semibold focus:outline-none cursor-pointer pr-1"
             >
               {fyOptions.map((fy) => (

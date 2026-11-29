@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { useAuth } from '../../context/AuthContext';
 import { supabase } from '../../lib/supabase';
 import type {
@@ -10,7 +10,9 @@ import type {
   ReceivingAccount,
 } from '../../types/database';
 import {
-  mergeFinancialYearOptions,
+  getFinancialYear,
+  buildDynamicFinancialYearOptions,
+  resolveActiveFinancialYearSelection,
   formatINR,
   formatReceiptDisplay,
   sanitizeExcelCell,
@@ -22,6 +24,10 @@ import {
   resolveReportDateRange,
 } from '../../lib/domain-logic';
 import { fetchAllPages } from '../../lib/supabase-pagination';
+import {
+  discoverDonationFinancialYearInputs,
+  discoverExpenseFinancialYearInputs,
+} from '../../lib/financial-year-discovery';
 import {
   exportFinancialReportPdf,
   type PdfTableColumn,
@@ -52,16 +58,35 @@ export const ReportsScreen: React.FC = () => {
   const isStaff = activeRole === 'admin' || activeRole === 'accountant' || isPlatformAdmin;
   const isMember = activeRole === 'member';
 
-  const [discoveredFyInputs, setDiscoveredFyInputs] = useState<string[]>([]);
-  const fyOptions = useMemo(
-    () => mergeFinancialYearOptions(7, discoveredFyInputs),
-    [discoveredFyInputs]
-  );
-  const [selectedFy, setSelectedFy] = useState(() => mergeFinancialYearOptions(7, [])[0].fyCode);
-  const [dateFrom, setDateFrom] = useState(() => mergeFinancialYearOptions(7, [])[0].startDate);
-  const [dateTo, setDateTo] = useState(() => mergeFinancialYearOptions(7, [])[0].endDate);
+  const activeCurrentFy = useMemo(() => getFinancialYear(new Date()), []);
+  const [discoveredDonationFys, setDiscoveredDonationFys] = useState<string[]>([]);
+  const [discoveredExpenseFys, setDiscoveredExpenseFys] = useState<string[]>([]);
+  const [selectedFy, setSelectedFy] = useState(() => getFinancialYear(new Date()).fyCode);
+  const [dateFrom, setDateFrom] = useState(() => getFinancialYear(new Date()).startDate);
+  const [dateTo, setDateTo] = useState(() => getFinancialYear(new Date()).endDate);
+  const hasUserSelectedFyRef = useRef(false);
   const [reportType, setReportType] = useState<ReportType>(
     isMember ? 'member_statement' : 'transaction_register'
+  );
+
+  const relevantFyInputs = useMemo(() => {
+    if (reportType === 'expense_register' || reportType === 'category_expenses') {
+      return discoveredExpenseFys;
+    }
+    if (
+      reportType === 'transaction_register' ||
+      reportType === 'member_statement' ||
+      reportType === 'category_donations' ||
+      reportType === 'account_transactions'
+    ) {
+      return discoveredDonationFys;
+    }
+    return Array.from(new Set([...discoveredDonationFys, ...discoveredExpenseFys]));
+  }, [reportType, discoveredDonationFys, discoveredExpenseFys]);
+
+  const fyOptions = useMemo(
+    () => buildDynamicFinancialYearOptions(relevantFyInputs),
+    [relevantFyInputs]
   );
 
   // Filters
@@ -85,8 +110,8 @@ export const ReportsScreen: React.FC = () => {
   const [exportMessage, setExportMessage] = useState<string | null>(null);
 
   const currentFyInfo = useMemo(
-    () => fyOptions.find((f) => f.fyCode === selectedFy) || fyOptions[0],
-    [fyOptions, selectedFy]
+    () => fyOptions.find((f) => f.fyCode === selectedFy) || fyOptions[0] || activeCurrentFy,
+    [fyOptions, selectedFy, activeCurrentFy]
   );
 
   const activeDateRange = useMemo(
@@ -95,6 +120,7 @@ export const ReportsScreen: React.FC = () => {
   );
 
   const handleFinancialYearChange = (nextFyCode: string) => {
+    hasUserSelectedFyRef.current = true;
     setSelectedFy(nextFyCode);
     const matched = fyOptions.find((f) => f.fyCode === nextFyCode);
     if (matched) {
@@ -108,10 +134,34 @@ export const ReportsScreen: React.FC = () => {
     setDateTo(currentFyInfo.endDate);
   };
 
-  // 1. Load church master lookups & discover earliest/latest FY dates once per church
+  // Keep selected FY + dateFrom/dateTo aligned with dynamic DB options for current reportType
   useEffect(() => {
+    const nextFyCode = resolveActiveFinancialYearSelection({
+      currentSelection: selectedFy,
+      hasUserSelected: hasUserSelectedFyRef.current,
+      fyOptions,
+      discoveredFyInputs: relevantFyInputs,
+    });
+    if (nextFyCode !== selectedFy) {
+      const matched = fyOptions.find((f) => f.fyCode === nextFyCode);
+      setSelectedFy(nextFyCode);
+      if (matched) {
+        setDateFrom(matched.startDate);
+        setDateTo(matched.endDate);
+      }
+    }
+  }, [fyOptions, relevantFyInputs, selectedFy]);
+
+  // 1. Load church master lookups & discover exact active FYs per table
+  useEffect(() => {
+    hasUserSelectedFyRef.current = false;
+    setSelectedFy(activeCurrentFy.fyCode);
+    setDateFrom(activeCurrentFy.startDate);
+    setDateTo(activeCurrentFy.endDate);
+    setDiscoveredDonationFys([]);
+    setDiscoveredExpenseFys([]);
+
     if (!supabase || !activeChurch) {
-      setDiscoveredFyInputs([]);
       setMembers([]);
       setCategories([]);
       setExpenseCategories([]);
@@ -143,32 +193,13 @@ export const ReportsScreen: React.FC = () => {
           setLinkedMemberId(null);
         }
 
-        // Discover earliest & latest donation/expense dates so every active FY appears in dropdown
-        const buildDonationDateBoundQuery = (ascending: boolean) => {
-          let q = client
-            .from('donations')
-            .select('donation_date, financial_year')
-            .eq('church_id', activeChurch.id)
-            .is('deleted_at', null);
-          if (isMember && memberLinkId) {
-            q = q.eq('member_id', memberLinkId);
-          }
-          return q.order('donation_date', { ascending }).limit(1);
-        };
-
-        const [{ data: minDon }, { data: maxDon }] =
+        const donationFyPromise =
           isMember && !memberLinkId
-            ? [{ data: [] }, { data: [] }]
-            : await Promise.all([
-                buildDonationDateBoundQuery(true),
-                buildDonationDateBoundQuery(false),
-              ]);
-
-        const discovered: string[] = [];
-        for (const row of [...(minDon || []), ...(maxDon || [])]) {
-          if (row?.donation_date) discovered.push(row.donation_date);
-          if (row?.financial_year) discovered.push(row.financial_year);
-        }
+            ? Promise.resolve<string[]>([])
+            : discoverDonationFinancialYearInputs(client, activeChurch.id, {
+                includeCancelled: false,
+                memberId: isMember ? memberLinkId : null,
+              });
 
         if (isStaff) {
           const [
@@ -176,8 +207,8 @@ export const ReportsScreen: React.FC = () => {
             { data: catData },
             { data: expCatData },
             { data: accData },
-            { data: minExp },
-            { data: maxExp },
+            donationFys,
+            expenseFys,
           ] = await Promise.all([
             fetchAllPages<Member>((from, to) =>
               client
@@ -203,36 +234,26 @@ export const ReportsScreen: React.FC = () => {
               .select('*')
               .eq('church_id', activeChurch.id)
               .order('account_name'),
-            client
-              .from('expenses')
-              .select('expense_date')
-              .eq('church_id', activeChurch.id)
-              .is('deleted_at', null)
-              .order('expense_date', { ascending: true })
-              .limit(1),
-            client
-              .from('expenses')
-              .select('expense_date')
-              .eq('church_id', activeChurch.id)
-              .is('deleted_at', null)
-              .order('expense_date', { ascending: false })
-              .limit(1),
+            donationFyPromise,
+            discoverExpenseFinancialYearInputs(client, activeChurch.id, {
+              includeCancelled: false,
+            }),
           ]);
-
-          for (const row of [...(minExp || []), ...(maxExp || [])]) {
-            if (row?.expense_date) discovered.push(row.expense_date);
-          }
 
           if (!cancelled) {
             setMembers(allMembers);
             setCategories((catData || []) as DonationCategory[]);
             setExpenseCategories((expCatData || []) as ExpenseCategory[]);
             setAccounts((accData || []) as ReceivingAccount[]);
+            setDiscoveredDonationFys(donationFys);
+            setDiscoveredExpenseFys(expenseFys);
           }
-        }
-
-        if (!cancelled) {
-          setDiscoveredFyInputs(discovered);
+        } else {
+          const donationFys = await donationFyPromise;
+          if (!cancelled) {
+            setDiscoveredDonationFys(donationFys);
+            setDiscoveredExpenseFys([]);
+          }
         }
       } catch (err) {
         console.error('Error loading report lookups:', err);
@@ -244,7 +265,7 @@ export const ReportsScreen: React.FC = () => {
     return () => {
       cancelled = true;
     };
-  }, [activeChurch, isStaff, isMember, user]);
+  }, [activeChurch, isStaff, isMember, user, activeCurrentFy]);
 
   // 2. Fetch paginated donations & expenses strictly scoped to the selected Financial Year
   useEffect(() => {

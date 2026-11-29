@@ -20,7 +20,8 @@ import {
   matchesReceiptSearch,
   GENDER_LABELS,
   getFinancialYear,
-  getFinancialYearOptions,
+  buildDynamicFinancialYearOptions,
+  resolveDefaultFinancialYear,
   buildMonthlyFyTrend,
   buildCategoryBreakdown,
   type DashboardDonationInput,
@@ -57,13 +58,16 @@ export const MemberPortalScreen: React.FC<MemberPortalScreenProps> = ({
         if (cancelled) return;
         setPayload(result);
 
-        // If current FY has neither donations nor leaderboard data, select the first FY that does
+        // Default to current FY if member has donations or leaderboard entries in it,
+        // otherwise select the latest Financial Year with records
         if (result.success) {
-          const currentFy = getFinancialYear(new Date()).fyCode;
-          const fysWithEntries = (result.leaderboard_fys || []).map((f) => f.fy_code);
-          if (fysWithEntries.length > 0 && !fysWithEntries.includes(currentFy)) {
-            setSelectedFy(fysWithEntries[0]);
-          }
+          const recordInputs = [
+            ...(result.donations || []).map((d) => d.donation_date),
+            ...(result.leaderboard_fys || []).map((f) => f.fy_code),
+          ];
+          const dynamicOptions = buildDynamicFinancialYearOptions(recordInputs);
+          const defaultFy = resolveDefaultFinancialYear(dynamicOptions, recordInputs);
+          setSelectedFy(defaultFy.fyCode);
         }
       } catch (err) {
         if (!cancelled) {
@@ -91,24 +95,11 @@ export const MemberPortalScreen: React.FC<MemberPortalScreenProps> = ({
   }, []);
 
   const fyOptions = useMemo(() => {
-    const map = new Map<string, string>();
-    for (const fy of getFinancialYearOptions(5)) {
-      map.set(fy.fyCode, fy.label);
-    }
-    for (const lb of payload?.leaderboard_fys || []) {
-      if (!map.has(lb.fy_code)) {
-        map.set(lb.fy_code, `FY ${lb.fy_code}`);
-      }
-    }
-    for (const d of payload?.donations || []) {
-      const fy = getFinancialYear(d.donation_date);
-      if (!map.has(fy.fyCode)) {
-        map.set(fy.fyCode, fy.label);
-      }
-    }
-    return Array.from(map.entries())
-      .map(([fyCode, label]) => ({ fyCode, label }))
-      .sort((a, b) => b.fyCode.localeCompare(a.fyCode));
+    const recordInputs = [
+      ...(payload?.donations || []).map((d) => d.donation_date),
+      ...(payload?.leaderboard_fys || []).map((lb) => lb.fy_code),
+    ];
+    return buildDynamicFinancialYearOptions(recordInputs);
   }, [payload]);
 
   const allDonations = payload?.donations || [];

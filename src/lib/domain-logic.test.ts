@@ -41,6 +41,9 @@ import {
   filterBroadcastMembers,
   validateBroadcastInput,
   mergeFinancialYearOptions,
+  buildDynamicFinancialYearOptions,
+  resolveDefaultFinancialYear,
+  resolveActiveFinancialYearSelection,
   splitIntoGraphemeClusters,
   computeYearOverYearDelta,
   buildMonthlyDonationComparison,
@@ -1245,6 +1248,71 @@ test('mergeFinancialYearOptions discovers older/newer years from record dates an
   assert.ok(codes.includes('2020-21'));
   assert.equal(codes[codes.length - 1], '2019-20');
   assert.equal(new Set(codes).size, codes.length);
+});
+
+test('buildDynamicFinancialYearOptions omits empty gap years and includes only DB data FYs plus current FY', () => {
+  const refDate = new Date('2026-11-29T00:00:00Z');
+  const options = buildDynamicFinancialYearOptions(
+    ['2021-07-10', '2024-02-15', '2024-05-01', null, ''],
+    { referenceDate: refDate }
+  );
+
+  // 2021-07-10 -> FY 2021-22, 2024-02-15 -> FY 2023-24, 2024-05-01 -> FY 2024-25, plus current FY 2026-27
+  // Note: 2025-26 and 2022-23 have NO data and must NOT be injected!
+  assert.deepEqual(
+    options.map((o) => o.fyCode),
+    ['2026-27', '2024-25', '2023-24', '2021-22']
+  );
+
+  // Empty DB returns only current FY
+  const emptyOptions = buildDynamicFinancialYearOptions([], { referenceDate: refDate });
+  assert.deepEqual(
+    emptyOptions.map((o) => o.fyCode),
+    ['2026-27']
+  );
+});
+
+test('resolveDefaultFinancialYear and resolveActiveFinancialYearSelection pick current FY if populated, else latest FY with data', () => {
+  const refDate = new Date('2026-11-29T00:00:00Z');
+
+  // Case 1: Current FY (2026-27) is empty, latest DB data is 2024-25
+  const pastDataInputs = ['2021-07-10', '2024-05-01'];
+  const pastOptions = buildDynamicFinancialYearOptions(pastDataInputs, { referenceDate: refDate });
+  const defaultWhenCurrentEmpty = resolveDefaultFinancialYear(pastOptions, pastDataInputs, refDate);
+  assert.equal(defaultWhenCurrentEmpty.fyCode, '2024-25');
+
+  // Case 2: Current FY (2026-27) also has records
+  const activeInputs = ['2021-07-10', '2026-08-12'];
+  const activeOptions = buildDynamicFinancialYearOptions(activeInputs, { referenceDate: refDate });
+  const defaultWhenCurrentPopulated = resolveDefaultFinancialYear(
+    activeOptions,
+    activeInputs,
+    refDate
+  );
+  assert.equal(defaultWhenCurrentPopulated.fyCode, '2026-27');
+
+  // Case 3: User explicitly chose 2026-27 -> stays on 2026-27 even if empty;
+  // if user had selected a cancelled-only FY that disappears when toggled off -> snaps back to default
+  assert.equal(
+    resolveActiveFinancialYearSelection({
+      currentSelection: '2026-27',
+      hasUserSelected: true,
+      fyOptions: pastOptions,
+      discoveredFyInputs: pastDataInputs,
+      referenceDate: refDate,
+    }),
+    '2026-27'
+  );
+  assert.equal(
+    resolveActiveFinancialYearSelection({
+      currentSelection: '2022-23',
+      hasUserSelected: true,
+      fyOptions: pastOptions,
+      discoveredFyInputs: pastDataInputs,
+      referenceDate: refDate,
+    }),
+    '2024-25'
+  );
 });
 
 test('splitIntoGraphemeClusters keeps Gujarati vowel signs and conjuncts intact', () => {

@@ -2,13 +2,15 @@ import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { useAuth } from '../../context/AuthContext';
 import { supabase } from '../../lib/supabase';
 import { fetchAllPages } from '../../lib/supabase-pagination';
+import { discoverDonationFinancialYearInputs } from '../../lib/financial-year-discovery';
 import type { Donation, DonationRevision, DonationCategory, ReceivingAccount, PaymentMethod } from '../../types/database';
 import {
   formatINR,
   formatReceiptDisplay,
   matchesReceiptSearch,
   getFinancialYear,
-  mergeFinancialYearOptions,
+  buildDynamicFinancialYearOptions,
+  resolveActiveFinancialYearSelection,
   isDateWithinRange,
   formatIndianDisplayDate,
   extractSupabaseErrorMessage,
@@ -42,12 +44,13 @@ export const DonationsScreen: React.FC = () => {
   const activeCurrentFy = useMemo(() => getFinancialYear(new Date()), []);
   const [discoveredFyInputs, setDiscoveredFyInputs] = useState<string[]>([]);
   const fyOptions = useMemo(
-    () => mergeFinancialYearOptions(7, discoveredFyInputs),
+    () => buildDynamicFinancialYearOptions(discoveredFyInputs),
     [discoveredFyInputs]
   );
 
-  // Filters (default to current Indian Financial Year)
+  // Filters (auto-defaults to current FY if it has records, else latest FY with DB records)
   const [selectedFy, setSelectedFy] = useState<string>(() => getFinancialYear(new Date()).fyCode);
+  const hasUserSelectedFyRef = React.useRef(false);
   const [searchReceipt, setSearchReceipt] = useState('');
   const [selectedCategoryId, setSelectedCategoryId] = useState('');
   const [selectedAccountId, setSelectedAccountId] = useState('');
@@ -101,11 +104,12 @@ export const DonationsScreen: React.FC = () => {
 
   // Reset selected FY and discovered bounds when active church changes
   useEffect(() => {
+    hasUserSelectedFyRef.current = false;
     setSelectedFy(getFinancialYear(new Date()).fyCode);
     setDiscoveredFyInputs([]);
   }, [activeChurch?.id]);
 
-  // Discover earliest & latest donation dates so every church Financial Year appears in the filter
+  // Discover exact distinct Financial Years present in church donation records
   const discoverChurchFinancialYears = useCallback(async () => {
     if (!supabase || !activeChurch) {
       setDiscoveredFyInputs([]);
@@ -113,31 +117,24 @@ export const DonationsScreen: React.FC = () => {
     }
 
     try {
-      const [{ data: minRows }, { data: maxRows }] = await Promise.all([
-        supabase
-          .from('donations')
-          .select('donation_date, financial_year')
-          .eq('church_id', activeChurch.id)
-          .order('donation_date', { ascending: true })
-          .limit(1),
-        supabase
-          .from('donations')
-          .select('donation_date, financial_year')
-          .eq('church_id', activeChurch.id)
-          .order('donation_date', { ascending: false })
-          .limit(1),
-      ]);
-
-      const discovered: string[] = [];
-      for (const row of [...(minRows || []), ...(maxRows || [])]) {
-        if (row?.donation_date) discovered.push(row.donation_date);
-        if (row?.financial_year) discovered.push(row.financial_year);
-      }
+      const discovered = await discoverDonationFinancialYearInputs(supabase, activeChurch.id, {
+        includeCancelled,
+      });
       setDiscoveredFyInputs(discovered);
+      const nextOptions = buildDynamicFinancialYearOptions(discovered);
+      setSelectedFy((prev) =>
+        resolveActiveFinancialYearSelection({
+          currentSelection: prev,
+          hasUserSelected: hasUserSelectedFyRef.current,
+          fyOptions: nextOptions,
+          discoveredFyInputs: discovered,
+          allowAllOption: true,
+        })
+      );
     } catch (err) {
       console.error('Error discovering donation financial years:', err);
     }
-  }, [activeChurch]);
+  }, [activeChurch, includeCancelled]);
 
   useEffect(() => {
     void discoverChurchFinancialYears();
@@ -360,7 +357,7 @@ export const DonationsScreen: React.FC = () => {
 
       setIsCancelModalOpen(false);
       setSelectedDonation(null);
-      await fetchDonations();
+      await Promise.all([fetchDonations(), discoverChurchFinancialYears()]);
     } catch (err: unknown) {
       setActionError(err instanceof Error ? err.message : 'Cancellation failed.');
     } finally {
@@ -439,7 +436,10 @@ export const DonationsScreen: React.FC = () => {
           <select
             aria-label="Financial Year"
             value={selectedFy === 'all' ? 'all' : selectedFyInfo?.fyCode || activeCurrentFy.fyCode}
-            onChange={(e) => setSelectedFy(e.target.value)}
+            onChange={(e) => {
+              hasUserSelectedFyRef.current = true;
+              setSelectedFy(e.target.value);
+            }}
             className="bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-white font-mono focus:outline-none focus:border-sky-500 cursor-pointer"
           >
             {fyOptions.map((fy) => (
@@ -592,7 +592,10 @@ export const DonationsScreen: React.FC = () => {
                       {selectedFy !== 'all' && (
                         <button
                           type="button"
-                          onClick={() => setSelectedFy('all')}
+                          onClick={() => {
+                            hasUserSelectedFyRef.current = true;
+                            setSelectedFy('all');
+                          }}
                           className="px-3 py-1.5 bg-sky-600 hover:bg-sky-500 text-white rounded-lg text-[11px] font-medium cursor-pointer"
                         >
                           Show All Financial Years

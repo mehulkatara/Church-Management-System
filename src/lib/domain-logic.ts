@@ -2499,6 +2499,135 @@ export function buildFinancialYearInfo(startYear: number): FinancialYearInfo {
 }
 
 /**
+ * Extracts a canonical Indian Financial Year start year from a YYYY-YY code or ISO date string.
+ */
+export function parseFinancialYearStartYear(raw: string | null | undefined): number | null {
+  if (!raw || typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+
+  let startYear: number | null = null;
+  const fyCodeMatch = trimmed.match(/^(\d{4})-(\d{2})$/);
+  if (fyCodeMatch) {
+    startYear = parseInt(fyCodeMatch[1], 10);
+  } else if (/^\d{4}-\d{2}-\d{2}/.test(trimmed)) {
+    const parsed = getFinancialYear(trimmed);
+    if (Number.isFinite(parsed.startYear)) {
+      startYear = parsed.startYear;
+    }
+  }
+
+  if (
+    startYear !== null &&
+    Number.isSafeInteger(startYear) &&
+    startYear >= 1970 &&
+    startYear <= 2100
+  ) {
+    return startYear;
+  }
+
+  return null;
+}
+
+/**
+ * Builds strictly dynamic Financial Year options exclusively from years present in
+ * database record dates / FY codes, optionally including the current Indian Financial Year.
+ * Does NOT inject fixed historical ranges or fill empty gap years.
+ */
+export function buildDynamicFinancialYearOptions(
+  recordDatesOrFyCodes: Array<string | null | undefined> = [],
+  options: { includeCurrentFy?: boolean; referenceDate?: Date } = {}
+): FinancialYearInfo[] {
+  const { includeCurrentFy = true, referenceDate = new Date() } = options;
+  const byStartYear = new Map<number, FinancialYearInfo>();
+
+  if (includeCurrentFy) {
+    const currentFy = getFinancialYear(referenceDate);
+    byStartYear.set(currentFy.startYear, buildFinancialYearInfo(currentFy.startYear));
+  }
+
+  for (const raw of recordDatesOrFyCodes) {
+    const startYear = parseFinancialYearStartYear(raw);
+    if (startYear !== null && !byStartYear.has(startYear)) {
+      byStartYear.set(startYear, buildFinancialYearInfo(startYear));
+    }
+  }
+
+  if (byStartYear.size === 0) {
+    const fallbackFy = getFinancialYear(referenceDate);
+    byStartYear.set(fallbackFy.startYear, buildFinancialYearInfo(fallbackFy.startYear));
+  }
+
+  return Array.from(byStartYear.values()).sort((a, b) => b.startYear - a.startYear);
+}
+
+/**
+ * Resolves the default Financial Year selection: selects the current FY if it has DB data;
+ * otherwise selects the latest Financial Year that actually has DB data (falling back to
+ * current FY only when the database has zero matching records).
+ */
+export function resolveDefaultFinancialYear(
+  fyOptions: FinancialYearInfo[],
+  recordDatesOrFyCodes: Array<string | null | undefined> = [],
+  referenceDate: Date = new Date()
+): FinancialYearInfo {
+  const currentFy = getFinancialYear(referenceDate);
+  const yearsWithData = new Set<number>();
+
+  for (const raw of recordDatesOrFyCodes) {
+    const startYear = parseFinancialYearStartYear(raw);
+    if (startYear !== null) {
+      yearsWithData.add(startYear);
+    }
+  }
+
+  if (yearsWithData.has(currentFy.startYear)) {
+    return fyOptions.find((f) => f.startYear === currentFy.startYear) || currentFy;
+  }
+
+  if (yearsWithData.size > 0) {
+    const match = fyOptions.find((f) => yearsWithData.has(f.startYear));
+    if (match) return match;
+    const newestStartYear = Math.max(...Array.from(yearsWithData));
+    return buildFinancialYearInfo(newestStartYear);
+  }
+
+  return fyOptions.find((f) => f.startYear === currentFy.startYear) || fyOptions[0] || currentFy;
+}
+
+/**
+ * Keeps an explicit user FY choice valid, or resolves the smart DB-driven default before
+ * manual selection (or when a previous selection disappears after toggling filters).
+ */
+export function resolveActiveFinancialYearSelection(params: {
+  currentSelection: string;
+  hasUserSelected: boolean;
+  fyOptions: FinancialYearInfo[];
+  discoveredFyInputs: Array<string | null | undefined>;
+  allowAllOption?: boolean;
+  referenceDate?: Date;
+}): string {
+  const {
+    currentSelection,
+    hasUserSelected,
+    fyOptions,
+    discoveredFyInputs,
+    allowAllOption = false,
+    referenceDate = new Date(),
+  } = params;
+
+  if (allowAllOption && currentSelection === 'all') {
+    return 'all';
+  }
+
+  if (hasUserSelected && fyOptions.some((f) => f.fyCode === currentSelection)) {
+    return currentSelection;
+  }
+
+  return resolveDefaultFinancialYear(fyOptions, discoveredFyInputs, referenceDate).fyCode;
+}
+
+/**
  * Merges standard recent financial years with any extra FYs discovered from church
  * donation/expense dates or FY codes ("YYYY-YY"), sorted newest-first without duplicates.
  */
@@ -2519,27 +2648,8 @@ export function mergeFinancialYearOptions(
   let maxYear: number | null = null;
 
   for (const raw of recordDatesOrFyCodes) {
-    if (!raw || typeof raw !== 'string') continue;
-    const trimmed = raw.trim();
-    if (!trimmed) continue;
-
-    let discoveredStartYear: number | null = null;
-    const fyCodeMatch = trimmed.match(/^(\d{4})-(\d{2})$/);
-    if (fyCodeMatch) {
-      discoveredStartYear = parseInt(fyCodeMatch[1], 10);
-    } else if (/^\d{4}-\d{2}-\d{2}/.test(trimmed)) {
-      const parsed = getFinancialYear(trimmed);
-      if (Number.isFinite(parsed.startYear)) {
-        discoveredStartYear = parsed.startYear;
-      }
-    }
-
-    if (
-      discoveredStartYear !== null &&
-      Number.isSafeInteger(discoveredStartYear) &&
-      discoveredStartYear >= 1970 &&
-      discoveredStartYear <= 2100
-    ) {
+    const discoveredStartYear = parseFinancialYearStartYear(raw);
+    if (discoveredStartYear !== null) {
       byStartYear.set(discoveredStartYear, buildFinancialYearInfo(discoveredStartYear));
       if (minYear === null || discoveredStartYear < minYear) minYear = discoveredStartYear;
       if (maxYear === null || discoveredStartYear > maxYear) maxYear = discoveredStartYear;

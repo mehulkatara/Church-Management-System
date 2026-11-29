@@ -1,6 +1,8 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { useAuth } from '../../context/AuthContext';
 import { supabase } from '../../lib/supabase';
+import { fetchAllPages } from '../../lib/supabase-pagination';
+import { discoverExpenseFinancialYearInputs } from '../../lib/financial-year-discovery';
 import type { ScreenId } from '../common/Sidebar';
 import type {
   Expense,
@@ -11,10 +13,13 @@ import type {
 } from '../../types/database';
 import {
   formatINR,
-  getFinancialYearOptions,
+  getFinancialYear,
+  buildDynamicFinancialYearOptions,
+  resolveActiveFinancialYearSelection,
   validateExpenseInput,
   computeExpenseCurrentMonthSummary,
   EXPENSE_PAYMENT_METHODS,
+  type DashboardExpenseInput,
 } from '../../lib/domain-logic';
 import { Modal, ReasonModal } from '../common/Modals';
 import {
@@ -50,10 +55,17 @@ export const ExpensesScreen: React.FC<ExpensesScreenProps> = ({ onNavigate }) =>
   const canManageExpenses =
     isPlatformAdmin || activeRole === 'admin' || activeRole === 'accountant';
 
-  const fyOptions = useMemo(() => getFinancialYearOptions(5), []);
-  const [selectedFy, setSelectedFy] = useState(fyOptions[0].fyCode);
+  const activeCurrentFy = useMemo(() => getFinancialYear(new Date()), []);
+  const [discoveredFyInputs, setDiscoveredFyInputs] = useState<string[]>([]);
+  const fyOptions = useMemo(
+    () => buildDynamicFinancialYearOptions(discoveredFyInputs),
+    [discoveredFyInputs]
+  );
+  const [selectedFy, setSelectedFy] = useState(() => getFinancialYear(new Date()).fyCode);
+  const hasUserSelectedFyRef = useRef(false);
 
   const [expenses, setExpenses] = useState<Expense[]>([]);
+  const [currentMonthExpenses, setCurrentMonthExpenses] = useState<DashboardExpenseInput[]>([]);
   const [expenseCategories, setExpenseCategories] = useState<ExpenseCategory[]>([]);
   const [accounts, setAccounts] = useState<ReceivingAccount[]>([]);
   const [isLoading, setIsLoading] = useState(true);
@@ -110,54 +122,122 @@ export const ExpensesScreen: React.FC<ExpensesScreenProps> = ({ onNavigate }) =>
     [accounts]
   );
 
-  const fetchExpensesData = async () => {
+  const currentFyInfo = useMemo(
+    () => fyOptions.find((fy) => fy.fyCode === selectedFy) || fyOptions[0] || activeCurrentFy,
+    [fyOptions, selectedFy, activeCurrentFy]
+  );
+
+  // Reset manual FY override when switching churches
+  useEffect(() => {
+    hasUserSelectedFyRef.current = false;
+    setSelectedFy(getFinancialYear(new Date()).fyCode);
+    setDiscoveredFyInputs([]);
+  }, [activeChurch?.id]);
+
+  // Discover exact distinct Financial Years present in church expense records
+  const discoverExpenseFys = useCallback(async () => {
+    if (!supabase || !activeChurch || !canManageExpenses) {
+      setDiscoveredFyInputs([]);
+      return;
+    }
+
+    try {
+      const discovered = await discoverExpenseFinancialYearInputs(supabase, activeChurch.id, {
+        includeCancelled,
+      });
+      setDiscoveredFyInputs(discovered);
+      const nextOptions = buildDynamicFinancialYearOptions(discovered);
+      setSelectedFy((prev) =>
+        resolveActiveFinancialYearSelection({
+          currentSelection: prev,
+          hasUserSelected: hasUserSelectedFyRef.current,
+          fyOptions: nextOptions,
+          discoveredFyInputs: discovered,
+        })
+      );
+    } catch (err) {
+      console.error('Error discovering expense financial years:', err);
+    }
+  }, [activeChurch, includeCancelled, canManageExpenses]);
+
+  useEffect(() => {
+    void discoverExpenseFys();
+  }, [discoverExpenseFys]);
+
+  const fetchExpensesData = useCallback(async () => {
     if (!supabase || !activeChurch || !canManageExpenses) {
       setIsLoading(false);
       return;
     }
 
+    const client = supabase;
     setIsLoading(true);
     setLoadError(null);
 
     try {
-      let expQuery = supabase
-        .from('expenses')
-        .select(`
-          *,
-          category:expense_categories(*),
-          paid_from_account:receiving_accounts(*)
-        `)
-        .eq('church_id', activeChurch.id)
-        .order('expense_date', { ascending: false })
-        .order('created_at', { ascending: false });
+      const todayIso = getTodayKolkataISO();
+      const monthPrefix = todayIso.slice(0, 7);
+      const monthStart = `${monthPrefix}-01`;
+      const [yearNum, monthNum] = monthPrefix.split('-').map(Number);
+      const lastDay = new Date(yearNum, monthNum, 0).getDate();
+      const monthEnd = `${monthPrefix}-${String(lastDay).padStart(2, '0')}`;
 
-      if (!includeCancelled) {
-        expQuery = expQuery.is('deleted_at', null);
-      }
+      const isViewingCurrentFy = currentFyInfo.fyCode === activeCurrentFy.fyCode;
 
-      const [
-        { data: expData, error: expError },
-        { data: catData, error: catError },
-        { data: accData, error: accError },
-      ] = await Promise.all([
-        expQuery,
-        supabase
-          .from('expense_categories')
-          .select('*')
-          .eq('church_id', activeChurch.id)
-          .order('name'),
-        supabase
-          .from('receiving_accounts')
-          .select('*')
-          .eq('church_id', activeChurch.id)
-          .order('account_name'),
-      ]);
+      const [allFyExpenses, { data: catData, error: catError }, { data: accData, error: accError }, monthExpRows] =
+        await Promise.all([
+          fetchAllPages<Expense>((from, to) => {
+            let expQuery = client
+              .from('expenses')
+              .select(`
+                *,
+                category:expense_categories(*),
+                paid_from_account:receiving_accounts(*)
+              `)
+              .eq('church_id', activeChurch.id)
+              .gte('expense_date', currentFyInfo.startDate)
+              .lte('expense_date', currentFyInfo.endDate)
+              .order('expense_date', { ascending: false })
+              .order('created_at', { ascending: false })
+              .order('id', { ascending: true })
+              .range(from, to);
 
-      if (expError) throw expError;
+            if (!includeCancelled) {
+              expQuery = expQuery.is('deleted_at', null);
+            }
+            return expQuery;
+          }),
+          client
+            .from('expense_categories')
+            .select('*')
+            .eq('church_id', activeChurch.id)
+            .order('name'),
+          client
+            .from('receiving_accounts')
+            .select('*')
+            .eq('church_id', activeChurch.id)
+            .order('account_name'),
+          isViewingCurrentFy
+            ? Promise.resolve<DashboardExpenseInput[] | null>(null)
+            : fetchAllPages<DashboardExpenseInput>((from, to) =>
+                client
+                  .from('expenses')
+                  .select('expense_date, amount, deleted_at')
+                  .eq('church_id', activeChurch.id)
+                  .is('deleted_at', null)
+                  .gte('expense_date', monthStart)
+                  .lte('expense_date', monthEnd)
+                  .order('expense_date', { ascending: false })
+                  .order('id', { ascending: true })
+                  .range(from, to)
+              ),
+        ]);
+
       if (catError) throw catError;
       if (accError) throw accError;
 
-      setExpenses((expData || []) as Expense[]);
+      setExpenses(allFyExpenses);
+      setCurrentMonthExpenses(monthExpRows ?? allFyExpenses);
       setExpenseCategories((catData || []) as ExpenseCategory[]);
       setAccounts((accData || []) as ReceivingAccount[]);
     } catch (err: unknown) {
@@ -166,14 +246,19 @@ export const ExpensesScreen: React.FC<ExpensesScreenProps> = ({ onNavigate }) =>
     } finally {
       setIsLoading(false);
     }
-  };
+  }, [
+    activeChurch,
+    includeCancelled,
+    canManageExpenses,
+    currentFyInfo.startDate,
+    currentFyInfo.endDate,
+    currentFyInfo.fyCode,
+    activeCurrentFy.fyCode,
+  ]);
 
   useEffect(() => {
     void fetchExpensesData();
-  }, [activeChurch, includeCancelled, canManageExpenses]);
-
-  const currentFyInfo =
-    fyOptions.find((fy) => fy.fyCode === selectedFy) || fyOptions[0];
+  }, [fetchExpensesData]);
 
   const fyActiveExpenses = useMemo(
     () =>
@@ -228,8 +313,8 @@ export const ExpensesScreen: React.FC<ExpensesScreenProps> = ({ onNavigate }) =>
   );
 
   const currentMonthSummary = useMemo(
-    () => computeExpenseCurrentMonthSummary(expenses),
-    [expenses]
+    () => computeExpenseCurrentMonthSummary(currentMonthExpenses),
+    [currentMonthExpenses]
   );
 
   const handleOpenDetails = async (expense: Expense) => {
@@ -315,7 +400,7 @@ export const ExpensesScreen: React.FC<ExpensesScreenProps> = ({ onNavigate }) =>
       if (error) throw error;
 
       setIsRecordModalOpen(false);
-      await fetchExpensesData();
+      await Promise.all([fetchExpensesData(), discoverExpenseFys()]);
     } catch (err: unknown) {
       setActionError(getErrorMessage(err, 'Failed to record expense.'));
     } finally {
@@ -384,7 +469,7 @@ export const ExpensesScreen: React.FC<ExpensesScreenProps> = ({ onNavigate }) =>
 
       setIsCorrectModalOpen(false);
       setSelectedExpense(null);
-      await fetchExpensesData();
+      await Promise.all([fetchExpensesData(), discoverExpenseFys()]);
     } catch (err: unknown) {
       setActionError(getErrorMessage(err, 'Failed to update expense.'));
     } finally {
@@ -407,7 +492,7 @@ export const ExpensesScreen: React.FC<ExpensesScreenProps> = ({ onNavigate }) =>
 
       setIsCancelModalOpen(false);
       setSelectedExpense(null);
-      await fetchExpensesData();
+      await Promise.all([fetchExpensesData(), discoverExpenseFys()]);
     } catch (err: unknown) {
       setActionError(getErrorMessage(err, 'Failed to cancel expense.'));
     } finally {
@@ -540,9 +625,12 @@ export const ExpensesScreen: React.FC<ExpensesScreenProps> = ({ onNavigate }) =>
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 text-xs">
           <select
             aria-label="Financial Year"
-            value={selectedFy}
-            onChange={(e) => setSelectedFy(e.target.value)}
-            className="bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-white font-mono focus:outline-none focus:border-amber-500"
+            value={currentFyInfo.fyCode}
+            onChange={(e) => {
+              hasUserSelectedFyRef.current = true;
+              setSelectedFy(e.target.value);
+            }}
+            className="bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-white font-mono focus:outline-none focus:border-amber-500 cursor-pointer"
           >
             {fyOptions.map((fy) => (
               <option key={fy.fyCode} value={fy.fyCode}>

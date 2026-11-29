@@ -1,25 +1,96 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { useAuth } from '../../context/AuthContext';
 import { supabase } from '../../lib/supabase';
+import { fetchAllPages } from '../../lib/supabase-pagination';
+import { discoverDonationFinancialYearInputs } from '../../lib/financial-year-discovery';
 import {
   calculateRankings,
   formatINR,
-  getFinancialYearOptions,
+  getFinancialYear,
+  buildDynamicFinancialYearOptions,
+  resolveActiveFinancialYearSelection,
   DonorRankingInput,
   DonorRankedOutput,
 } from '../../lib/domain-logic';
 import { Trophy, Sparkles } from 'lucide-react';
 
+interface LeaderboardDonationRow {
+  amount: number | string;
+  donation_date: string;
+  member_id: string;
+  member:
+    | {
+        id: string;
+        full_name: string;
+        member_number: string;
+        membership_status: string;
+      }
+    | Array<{
+        id: string;
+        full_name: string;
+        member_number: string;
+        membership_status: string;
+      }>
+    | null;
+}
+
 export const LeaderboardScreen: React.FC = () => {
   const { activeChurch, user } = useAuth();
 
-  const fyOptions = getFinancialYearOptions(5);
-  const [selectedFy, setSelectedFy] = useState(fyOptions[0].fyCode);
+  const [discoveredFyInputs, setDiscoveredFyInputs] = useState<string[]>([]);
+  const fyOptions = useMemo(
+    () => buildDynamicFinancialYearOptions(discoveredFyInputs),
+    [discoveredFyInputs]
+  );
+  const [selectedFy, setSelectedFy] = useState(() => getFinancialYear(new Date()).fyCode);
+  const hasUserSelectedFyRef = useRef(false);
   const [rankings, setRankings] = useState<DonorRankedOutput[]>([]);
   const [currentMemberId, setCurrentMemberId] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
 
   const currentFyInfo = fyOptions.find((f) => f.fyCode === selectedFy) || fyOptions[0];
+
+  useEffect(() => {
+    hasUserSelectedFyRef.current = false;
+    setSelectedFy(getFinancialYear(new Date()).fyCode);
+    setDiscoveredFyInputs([]);
+  }, [activeChurch?.id]);
+
+  useEffect(() => {
+    if (!supabase || !activeChurch) {
+      setDiscoveredFyInputs([]);
+      return;
+    }
+
+    const client = supabase;
+    let cancelled = false;
+
+    const discoverLeaderboardFys = async () => {
+      try {
+        const fys = await discoverDonationFinancialYearInputs(client, activeChurch.id, {
+          includeCancelled: false,
+        });
+        if (cancelled) return;
+        setDiscoveredFyInputs(fys);
+        const nextOptions = buildDynamicFinancialYearOptions(fys);
+        setSelectedFy((prev) =>
+          resolveActiveFinancialYearSelection({
+            currentSelection: prev,
+            hasUserSelected: hasUserSelectedFyRef.current,
+            fyOptions: nextOptions,
+            discoveredFyInputs: fys,
+          })
+        );
+      } catch (err) {
+        console.error('Error discovering leaderboard financial years:', err);
+      }
+    };
+
+    void discoverLeaderboardFys();
+    return () => {
+      cancelled = true;
+    };
+  }, [activeChurch]);
 
   useEffect(() => {
     if (!supabase || !activeChurch) return;
@@ -39,32 +110,32 @@ export const LeaderboardScreen: React.FC = () => {
           if (link) setCurrentMemberId(link.member_id);
         }
 
-        // 2. Fetch all valid non-deleted donations for this church in this FY
-        const { data: donations, error } = await supabase
-          .from('donations')
-          .select(`
-            amount,
-            donation_date,
-            member_id,
-            member:members(id, full_name, member_number, membership_status)
-          `)
-          .eq('church_id', activeChurch.id)
-          .is('deleted_at', null)
-          .gte('donation_date', currentFyInfo.startDate)
-          .lte('donation_date', currentFyInfo.endDate);
-
-        if (error) throw error;
+        // 2. Fetch all valid non-deleted donations for this church in this FY (paginated)
+        const client = supabase;
+        const donations = await fetchAllPages<LeaderboardDonationRow>((from, to) =>
+          client
+            .from('donations')
+            .select(`
+              amount,
+              donation_date,
+              member_id,
+              member:members(id, full_name, member_number, membership_status)
+            `)
+            .eq('church_id', activeChurch.id)
+            .is('deleted_at', null)
+            .gte('donation_date', currentFyInfo.startDate)
+            .lte('donation_date', currentFyInfo.endDate)
+            .order('donation_date', { ascending: false })
+            .order('id', { ascending: true })
+            .range(from, to)
+        );
 
         // Group by member
         const memberTotalsMap = new Map<string, DonorRankingInput>();
 
-        for (const d of donations || []) {
-          const m = d.member as unknown as {
-            id: string;
-            full_name: string;
-            member_number: string;
-            membership_status: string;
-          } | null;
+        for (const d of donations) {
+          const rawMember = d.member;
+          const m = Array.isArray(rawMember) ? rawMember[0] || null : rawMember;
           if (!m || m.membership_status !== 'active') continue;
 
           const existing = memberTotalsMap.get(m.id) || {
@@ -143,9 +214,13 @@ export const LeaderboardScreen: React.FC = () => {
 
         {/* Financial Year Selector */}
         <select
-          value={selectedFy}
-          onChange={(e) => setSelectedFy(e.target.value)}
-          className="bg-slate-900 border border-slate-800 rounded-xl px-3 py-2 text-xs text-white font-mono focus:outline-none focus:border-sky-500"
+          aria-label="Financial Year"
+          value={currentFyInfo.fyCode}
+          onChange={(e) => {
+            hasUserSelectedFyRef.current = true;
+            setSelectedFy(e.target.value);
+          }}
+          className="bg-slate-900 border border-slate-800 rounded-xl px-3 py-2 text-xs text-white font-mono focus:outline-none focus:border-sky-500 cursor-pointer"
         >
           {fyOptions.map((f) => (
             <option key={f.fyCode} value={f.fyCode}>
