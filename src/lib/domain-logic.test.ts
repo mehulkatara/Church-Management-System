@@ -46,6 +46,8 @@ import {
   buildMonthlyDonationComparison,
   buildMonthlyExpenseComparison,
   buildMonthlyCashFlowComparison,
+  isReviewFieldChoiceValid,
+  filterMembersForMapping,
 } from './domain-logic';
 import { fetchAllPages } from './supabase-pagination';
 
@@ -1349,5 +1351,76 @@ test('Dashboard comparison builders pair Apr-Mar months between selected FY and 
   assert.equal(cfComp[0].previousExpensesAmount, 500);
   assert.equal(cfComp[0].previousNetAmount, 500);
 });
+
+test('isReviewFieldChoiceValid requires explicit choice and non-empty custom text when custom', () => {
+  assert.equal(isReviewFieldChoiceValid(null, 'Daniel'), false);
+  assert.equal(isReviewFieldChoiceValid(undefined, ''), false);
+  assert.equal(isReviewFieldChoiceValid('existing', ''), true);
+  assert.equal(isReviewFieldChoiceValid('applicant', ''), true);
+  assert.equal(isReviewFieldChoiceValid('custom', '   '), false);
+  assert.equal(isReviewFieldChoiceValid('custom', 'Corrected Value'), true);
+});
+
+test('filterMembersForMapping searches across name, member ID, village, and phone and surfaces suggested matches first', () => {
+  const roster = [
+    {
+      id: 'm1',
+      full_name: 'Alice Paul',
+      member_number: 'BETHEL-10',
+      village_name: 'Velachery',
+      contact_phone: '9840011111',
+      membership_status: 'active',
+    },
+    {
+      id: 'm2',
+      full_name: 'Daniel Thomas',
+      member_number: 'BETHEL-42',
+      village_name: 'Tambaram East',
+      contact_phone: '9840198401',
+      membership_status: 'active',
+    },
+    {
+      id: 'm3',
+      full_name: 'Samuel Rajan',
+      member_number: 'BETHEL-77',
+      village_name: 'Kallakurichi',
+      contact_phone: '9884055555',
+      membership_status: 'inactive',
+    },
+  ];
+
+  // Empty search puts closest applicant match first
+  const emptySearch = filterMembersForMapping(roster, '', {
+    applicantName: 'Daniel Thomas',
+    applicantPhone: '+91 98401 98401',
+  });
+  assert.deepEqual(emptySearch.suggestedIds, ['m2']);
+  assert.equal(emptySearch.matches[0].id, 'm2');
+
+  // Match by Member ID
+  assert.deepEqual(
+    filterMembersForMapping(roster, 'bethel-77').matches.map((m) => m.id),
+    ['m3']
+  );
+
+  // Match by Village / City
+  assert.deepEqual(
+    filterMembersForMapping(roster, 'tambaram').matches.map((m) => m.id),
+    ['m2']
+  );
+
+  // Match by Phone digits
+  assert.deepEqual(
+    filterMembersForMapping(roster, '055555').matches.map((m) => m.id),
+    ['m3']
+  );
+
+  // Match by Full Name
+  assert.deepEqual(
+    filterMembersForMapping(roster, 'alice').matches.map((m) => m.id),
+    ['m1']
+  );
+});
+
 
 

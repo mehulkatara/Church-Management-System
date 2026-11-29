@@ -1,34 +1,94 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { useAuth } from '../../context/AuthContext';
 import { supabase } from '../../lib/supabase';
+import { fetchAllPages } from '../../lib/supabase-pagination';
 import type { AccessRequest, Member, Gender } from '../../types/database';
 import {
   GENDER_LABELS,
   resolveReviewedField,
-  MergeChoice,
+  isReviewFieldChoiceValid,
+  filterMembersForMapping,
+  type MergeChoice,
   buildVillageSuggestions,
 } from '../../lib/domain-logic';
 import { Modal, ReasonModal } from '../common/Modals';
 import { VillageCityInput } from '../common/VillageCityInput';
 import {
   UserCheck,
-  UserX,
   Search,
   CheckCircle2,
   AlertCircle,
-  Building2,
   Clock,
-  Phone,
-  Mail,
   UserPlus,
   Link as LinkIcon,
   ShieldCheck,
-  RotateCcw,
   AlertTriangle,
-  Calendar,
-  MapPin,
+  ArrowLeft,
+  ArrowRight,
+  Check,
+  X,
   Edit3,
 } from 'lucide-react';
+
+type ReviewFieldKey = 'fullName' | 'dateOfBirth' | 'phone' | 'villageName' | 'gender';
+type ReviewWizardStep = 'select_member' | ReviewFieldKey | 'summary';
+
+const REVIEW_FIELD_ORDER: ReviewFieldKey[] = [
+  'fullName',
+  'dateOfBirth',
+  'phone',
+  'villageName',
+  'gender',
+];
+
+const REVIEW_FIELD_META: Record<
+  ReviewFieldKey,
+  {
+    label: string;
+    prompt: string;
+    emptyExistingLabel: string;
+    emptyApplicantLabel: string;
+  }
+> = {
+  fullName: {
+    label: 'Full Name',
+    prompt: 'Select which Full Name should be saved on the member profile.',
+    emptyExistingLabel: 'Not recorded',
+    emptyApplicantLabel: 'Not provided',
+  },
+  dateOfBirth: {
+    label: 'Date of Birth',
+    prompt: 'Select which Date of Birth should be kept on the member profile.',
+    emptyExistingLabel: 'Not recorded',
+    emptyApplicantLabel: 'Not provided',
+  },
+  phone: {
+    label: 'Mobile Number',
+    prompt: 'Select which Mobile Number should be linked to this member.',
+    emptyExistingLabel: 'Not recorded',
+    emptyApplicantLabel: 'Not provided',
+  },
+  villageName: {
+    label: 'Village / City',
+    prompt: 'Select which Village or City Name applies to this member.',
+    emptyExistingLabel: 'Not recorded',
+    emptyApplicantLabel: 'Not provided',
+  },
+  gender: {
+    label: 'Gender',
+    prompt: 'Select which Gender value should be saved on the member profile.',
+    emptyExistingLabel: 'Not recorded',
+    emptyApplicantLabel: 'Not provided',
+  },
+};
+
+const EMPTY_CHOICES: Record<ReviewFieldKey, MergeChoice | null> = {
+  fullName: null,
+  dateOfBirth: null,
+  phone: null,
+  villageName: null,
+  gender: null,
+};
 
 export const AccessApprovalsScreen: React.FC = () => {
   const { activeChurch, refreshUserData } = useAuth();
@@ -37,25 +97,25 @@ export const AccessApprovalsScreen: React.FC = () => {
   const [members, setMembers] = useState<Member[]>([]);
   const [customVillages, setCustomVillages] = useState<string[]>([]);
   const [isLoading, setIsLoading] = useState(true);
-  const [statusFilter, setStatusFilter] = useState<'pending' | 'approved' | 'rejected' | 'returned_for_correction'>('pending');
+  const [statusFilter, setStatusFilter] = useState<
+    'pending' | 'approved' | 'rejected' | 'returned_for_correction'
+  >('pending');
 
-  // Approval Modal State
+  // Step-by-Step Approval Wizard State
   const [selectedRequest, setSelectedRequest] = useState<AccessRequest | null>(null);
   const [isApproveModalOpen, setIsApproveModalOpen] = useState(false);
+  const [wizardStep, setWizardStep] = useState<ReviewWizardStep>('select_member');
   const [approvalMode, setApprovalMode] = useState<'link_existing' | 'create_new'>('link_existing');
   const [chosenMemberId, setChosenMemberId] = useState('');
+  const [memberSearchQuery, setMemberSearchQuery] = useState('');
 
-  // Field Choice Tracking: 'existing' | 'applicant' | 'custom'
-  const [choices, setChoices] = useState<Record<string, MergeChoice>>({
-    fullName: 'applicant',
-    dateOfBirth: 'applicant',
-    phone: 'applicant',
-    villageName: 'applicant',
-    gender: 'applicant',
+  // Field Choice Tracking: null until explicitly selected by reviewer
+  const [choices, setChoices] = useState<Record<ReviewFieldKey, MergeChoice | null>>({
+    ...EMPTY_CHOICES,
   });
 
   // Custom Override Values
-  const [customValues, setCustomValues] = useState<Record<string, string>>({
+  const [customValues, setCustomValues] = useState<Record<ReviewFieldKey, string>>({
     fullName: '',
     dateOfBirth: '',
     phone: '',
@@ -76,7 +136,6 @@ export const AccessApprovalsScreen: React.FC = () => {
 
   const fetchRequestsAndMembers = async () => {
     if (!supabase || !activeChurch) {
-      // Mock data for sandbox preview mode
       const mockRequests: AccessRequest[] = [
         {
           id: 'req-1',
@@ -84,7 +143,7 @@ export const AccessApprovalsScreen: React.FC = () => {
           user_id: 'user-app-1',
           applicant_name: 'Daniel Thomas',
           applicant_email: 'daniel.thomas@gmail.com',
-          applicant_phone: '+919840198401',
+          applicant_phone: '9840198401',
           date_of_birth: '1991-08-24',
           gender: 'male',
           village_name: 'Tambaram East',
@@ -103,7 +162,7 @@ export const AccessApprovalsScreen: React.FC = () => {
           user_id: 'user-app-2',
           applicant_name: 'Rebecca Samuel',
           applicant_email: 'rebecca.s@example.org',
-          applicant_phone: '+919884012345',
+          applicant_phone: '9884012345',
           date_of_birth: '1995-03-12',
           gender: 'female',
           village_name: 'Kallakurichi',
@@ -158,106 +217,28 @@ export const AccessApprovalsScreen: React.FC = () => {
       return;
     }
 
+    const client = supabase;
     setIsLoading(true);
     try {
-      const { data: reqData } = await supabase
-        .from('access_requests')
-        .select('*, church:churches(*)')
-        .eq('church_id', activeChurch.id)
-        .order('requested_at', { ascending: false });
+      const [{ data: reqData }, allMembers] = await Promise.all([
+        client
+          .from('access_requests')
+          .select('*, church:churches(*)')
+          .eq('church_id', activeChurch.id)
+          .order('requested_at', { ascending: false }),
+        fetchAllPages<Member>((from, to) =>
+          client
+            .from('members')
+            .select('*')
+            .eq('church_id', activeChurch.id)
+            .order('full_name', { ascending: true })
+            .order('id', { ascending: true })
+            .range(from, to)
+        ),
+      ]);
 
-      if (reqData && reqData.length > 0) {
-        setRequests(reqData as AccessRequest[]);
-      } else {
-        // Fallback sample requests for preview / testing
-        const samplePending: AccessRequest[] = [
-          {
-            id: 'req-1',
-            church_id: activeChurch.id,
-            user_id: 'user-app-1',
-            applicant_name: 'Daniel Thomas',
-            applicant_email: 'daniel.thomas@gmail.com',
-            applicant_phone: '+919840198401',
-            date_of_birth: '1991-08-24',
-            gender: 'male',
-            village_name: 'Tambaram East',
-            submission_version: 1,
-            is_draft: false,
-            status: 'pending',
-            requested_at: new Date(Date.now() - 3600000).toISOString(),
-            decided_at: null,
-            decided_by: null,
-            decision_reason: null,
-            linked_member_id: null,
-          },
-          {
-            id: 'req-2',
-            church_id: activeChurch.id,
-            user_id: 'user-app-2',
-            applicant_name: 'Rebecca Samuel',
-            applicant_email: 'rebecca.s@example.org',
-            applicant_phone: '+919884012345',
-            date_of_birth: '1995-03-12',
-            gender: 'female',
-            village_name: 'Kallakurichi',
-            submission_version: 2,
-            is_draft: false,
-            status: 'pending',
-            requested_at: new Date(Date.now() - 86400000).toISOString(),
-            decided_at: null,
-            decided_by: null,
-            decision_reason: null,
-            linked_member_id: null,
-          },
-        ];
-        setRequests(samplePending);
-      }
-
-      const { data: memData } = await supabase
-        .from('members')
-        .select('*')
-        .eq('church_id', activeChurch.id)
-        .order('full_name');
-
-      if (memData && memData.length > 0) {
-        setMembers(memData as Member[]);
-      } else {
-        const sampleMembers: Member[] = [
-          {
-            id: 'mem-1',
-            church_id: activeChurch.id,
-            member_number: 'M-0001',
-            full_name: 'Daniel Thomas (Senior)',
-            contact_phone: '9840198400',
-            village_name: 'Tambaram',
-            gender: 'male',
-            date_of_birth: '1962-04-10',
-            joining_date: '2020-01-01',
-            membership_status: 'active',
-            created_at: new Date().toISOString(),
-            updated_at: new Date().toISOString(),
-            created_by: null,
-            updated_by: null,
-          },
-          {
-            id: 'mem-2',
-            church_id: activeChurch.id,
-            member_number: 'M-0002',
-            full_name: 'Rebecca Samuel',
-            contact_phone: '9884000000',
-            village_name: 'Kallakurichi Old Town',
-            gender: 'female',
-            date_of_birth: null,
-            joining_date: '2021-05-10',
-            membership_status: 'active',
-            created_at: new Date().toISOString(),
-            updated_at: new Date().toISOString(),
-            created_by: null,
-            updated_by: null,
-          },
-        ];
-        setMembers(sampleMembers);
-      }
+      setRequests((reqData as AccessRequest[]) || []);
+      setMembers(allMembers || []);
     } catch (err) {
       console.error('Error fetching access requests:', err);
     } finally {
@@ -266,28 +247,35 @@ export const AccessApprovalsScreen: React.FC = () => {
   };
 
   useEffect(() => {
-    fetchRequestsAndMembers();
+    void fetchRequestsAndMembers();
   }, [activeChurch]);
 
-  const selectedExistingMember = members.find((m) => m.id === chosenMemberId) || null;
+  const selectedExistingMember = useMemo(
+    () => members.find((m) => m.id === chosenMemberId) || null,
+    [members, chosenMemberId]
+  );
+
+  const memberSearchResult = useMemo(
+    () =>
+      filterMembersForMapping(members, memberSearchQuery, {
+        applicantName: selectedRequest?.applicant_name,
+        applicantPhone: selectedRequest?.applicant_phone,
+      }),
+    [members, memberSearchQuery, selectedRequest]
+  );
+
+  const suggestedMemberIdSet = useMemo(
+    () => new Set(memberSearchResult.suggestedIds),
+    [memberSearchResult.suggestedIds]
+  );
 
   const openApproveModal = (req: AccessRequest) => {
     setSelectedRequest(req);
-    // Find closest member match by name
-    const match = members.find(
-      (m) => m.full_name.toLowerCase() === req.applicant_name.toLowerCase()
-    );
-    setChosenMemberId(match ? match.id : members[0]?.id || '');
-    setApprovalMode(match ? 'link_existing' : 'link_existing');
-
-    setChoices({
-      fullName: 'applicant',
-      dateOfBirth: 'applicant',
-      phone: 'applicant',
-      villageName: 'applicant',
-      gender: 'applicant',
-    });
-
+    setApprovalMode('link_existing');
+    setChosenMemberId('');
+    setMemberSearchQuery('');
+    setWizardStep('select_member');
+    setChoices({ ...EMPTY_CHOICES });
     setCustomValues({
       fullName: req.applicant_name,
       dateOfBirth: req.date_of_birth || '',
@@ -295,63 +283,224 @@ export const AccessApprovalsScreen: React.FC = () => {
       villageName: req.village_name || '',
       gender: req.gender || '',
     });
-
     setActionError(null);
     setIsApproveModalOpen(true);
   };
 
-  // Compute final reviewed values for side-by-side display and submission
-  const finalFullName = resolveReviewedField(
-    selectedExistingMember?.full_name,
-    selectedRequest?.applicant_name,
-    approvalMode === 'create_new' ? 'applicant' : choices.fullName,
-    customValues.fullName
+  const handleSelectExistingMember = (memberId: string) => {
+    if (memberId !== chosenMemberId) {
+      setChosenMemberId(memberId);
+      // Clear any previous field selections so reviewer explicitly confirms against newly picked member
+      setChoices({ ...EMPTY_CHOICES });
+    }
+    setActionError(null);
+  };
+
+  const handleSwitchApprovalMode = (nextMode: 'link_existing' | 'create_new') => {
+    setApprovalMode(nextMode);
+    setActionError(null);
+  };
+
+  // Compute final reviewed values
+  const finalFullName =
+    approvalMode === 'create_new'
+      ? selectedRequest?.applicant_name || null
+      : resolveReviewedField(
+          selectedExistingMember?.full_name,
+          selectedRequest?.applicant_name,
+          choices.fullName,
+          customValues.fullName
+        );
+
+  const finalDateOfBirth =
+    approvalMode === 'create_new'
+      ? selectedRequest?.date_of_birth || null
+      : resolveReviewedField(
+          selectedExistingMember?.date_of_birth,
+          selectedRequest?.date_of_birth,
+          choices.dateOfBirth,
+          customValues.dateOfBirth
+        );
+
+  const finalPhone =
+    approvalMode === 'create_new'
+      ? selectedRequest?.applicant_phone || null
+      : resolveReviewedField(
+          selectedExistingMember?.contact_phone,
+          selectedRequest?.applicant_phone,
+          choices.phone,
+          customValues.phone
+        );
+
+  const finalVillageName =
+    approvalMode === 'create_new'
+      ? selectedRequest?.village_name || null
+      : resolveReviewedField(
+          selectedExistingMember?.village_name,
+          selectedRequest?.village_name,
+          choices.villageName,
+          customValues.villageName
+        );
+
+  const finalGender =
+    approvalMode === 'create_new'
+      ? selectedRequest?.gender || null
+      : resolveReviewedField(
+          selectedExistingMember?.gender,
+          selectedRequest?.gender,
+          choices.gender,
+          customValues.gender
+        );
+
+  const villageOptions = useMemo(
+    () =>
+      buildVillageSuggestions([
+        ...members.map((m) => m.village_name),
+        ...requests.map((r) => r.village_name),
+        ...customVillages,
+      ]),
+    [members, requests, customVillages]
   );
 
-  const finalDateOfBirth = resolveReviewedField(
-    selectedExistingMember?.date_of_birth,
-    selectedRequest?.date_of_birth,
-    approvalMode === 'create_new' ? 'applicant' : choices.dateOfBirth,
-    customValues.dateOfBirth
-  );
+  // Duplicate member warning in create_new mode
+  const duplicateWarning =
+    approvalMode === 'create_new' &&
+    selectedRequest &&
+    members.some(
+      (m) =>
+        m.full_name.toLowerCase() === selectedRequest.applicant_name.toLowerCase() ||
+        (m.contact_phone &&
+          selectedRequest.applicant_phone &&
+          m.contact_phone.replace(/\D/g, '').endsWith(selectedRequest.applicant_phone.replace(/\D/g, '').slice(-8)))
+    );
 
-  const finalPhone = resolveReviewedField(
-    selectedExistingMember?.contact_phone,
-    selectedRequest?.applicant_phone,
-    approvalMode === 'create_new' ? 'applicant' : choices.phone,
-    customValues.phone
-  );
+  // Wizard step navigation helpers
+  const activeStepFlow: ReviewWizardStep[] =
+    approvalMode === 'create_new'
+      ? ['select_member', 'summary']
+      : ['select_member', ...REVIEW_FIELD_ORDER, 'summary'];
 
-  const finalVillageName = resolveReviewedField(
-    selectedExistingMember?.village_name,
-    selectedRequest?.village_name,
-    approvalMode === 'create_new' ? 'applicant' : choices.villageName,
-    customValues.villageName
-  );
+  const currentStepIndex = Math.max(0, activeStepFlow.indexOf(wizardStep));
+  const totalSteps = activeStepFlow.length;
 
-  const villageOptions = buildVillageSuggestions([
-    ...members.map((m) => m.village_name),
-    ...requests.map((r) => r.village_name),
-    ...customVillages,
-  ]);
+  const isFieldStep = (step: ReviewWizardStep): step is ReviewFieldKey =>
+    REVIEW_FIELD_ORDER.includes(step as ReviewFieldKey);
 
-  const finalGender = resolveReviewedField(
-    selectedExistingMember?.gender,
-    selectedRequest?.gender,
-    approvalMode === 'create_new' ? 'applicant' : choices.gender,
-    customValues.gender
-  );
+  const canAdvanceFromCurrentStep = (() => {
+    if (wizardStep === 'select_member') {
+      if (approvalMode === 'create_new') return true;
+      return Boolean(chosenMemberId && selectedExistingMember);
+    }
+    if (isFieldStep(wizardStep)) {
+      return isReviewFieldChoiceValid(choices[wizardStep], customValues[wizardStep]);
+    }
+    return true;
+  })();
 
-  // Check duplicate member warning in create_new mode
-  const duplicateWarning = approvalMode === 'create_new' && selectedRequest && members.some(
-    (m) =>
-      m.full_name.toLowerCase() === selectedRequest.applicant_name.toLowerCase() ||
-      (m.contact_phone && selectedRequest.applicant_phone && m.contact_phone.includes(selectedRequest.applicant_phone.slice(-8)))
-  );
+  const areAllLinkChoicesSelected =
+    approvalMode === 'create_new' ||
+    REVIEW_FIELD_ORDER.every((k) => isReviewFieldChoiceValid(choices[k], customValues[k]));
+
+  const handleNextStep = () => {
+    setActionError(null);
+    if (!canAdvanceFromCurrentStep) {
+      if (wizardStep === 'select_member') {
+        setActionError('Please search and select an existing church member to continue.');
+      } else if (isFieldStep(wizardStep)) {
+        setActionError(
+          `Please select an option (Existing, Applicant, or Custom value) for ${REVIEW_FIELD_META[wizardStep].label}.`
+        );
+      }
+      return;
+    }
+    const nextStep = activeStepFlow[currentStepIndex + 1];
+    if (nextStep) {
+      setWizardStep(nextStep);
+    }
+  };
+
+  const handlePrevStep = () => {
+    setActionError(null);
+    const prevStep = activeStepFlow[currentStepIndex - 1];
+    if (prevStep) {
+      setWizardStep(prevStep);
+    }
+  };
+
+  const getFieldDisplayValues = (
+    field: ReviewFieldKey
+  ): { existing: string; applicant: string; final: string } => {
+    const meta = REVIEW_FIELD_META[field];
+    if (!selectedRequest) {
+      return {
+        existing: meta.emptyExistingLabel,
+        applicant: meta.emptyApplicantLabel,
+        final: '—',
+      };
+    }
+
+    switch (field) {
+      case 'fullName':
+        return {
+          existing: selectedExistingMember?.full_name || meta.emptyExistingLabel,
+          applicant: selectedRequest.applicant_name || meta.emptyApplicantLabel,
+          final: finalFullName || '—',
+        };
+      case 'dateOfBirth':
+        return {
+          existing: selectedExistingMember?.date_of_birth || meta.emptyExistingLabel,
+          applicant: selectedRequest.date_of_birth || meta.emptyApplicantLabel,
+          final: finalDateOfBirth || '—',
+        };
+      case 'phone':
+        return {
+          existing: selectedExistingMember?.contact_phone || meta.emptyExistingLabel,
+          applicant: selectedRequest.applicant_phone || meta.emptyApplicantLabel,
+          final: finalPhone || '—',
+        };
+      case 'villageName':
+        return {
+          existing: selectedExistingMember?.village_name || meta.emptyExistingLabel,
+          applicant: selectedRequest.village_name || meta.emptyApplicantLabel,
+          final: finalVillageName || '—',
+        };
+      case 'gender':
+        return {
+          existing: selectedExistingMember?.gender
+            ? GENDER_LABELS[selectedExistingMember.gender]
+            : meta.emptyExistingLabel,
+          applicant: selectedRequest.gender
+            ? GENDER_LABELS[selectedRequest.gender]
+            : meta.emptyApplicantLabel,
+          final: finalGender ? GENDER_LABELS[finalGender as Gender] || finalGender : '—',
+        };
+    }
+  };
 
   const handleApproveSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedRequest) return;
+
+    if (wizardStep !== 'summary') {
+      handleNextStep();
+      return;
+    }
+
+    if (approvalMode === 'link_existing') {
+      if (!chosenMemberId) {
+        setActionError('Please select an existing church member.');
+        setWizardStep('select_member');
+        return;
+      }
+      const missingField = REVIEW_FIELD_ORDER.find(
+        (key) => !isReviewFieldChoiceValid(choices[key], customValues[key])
+      );
+      if (missingField) {
+        setActionError(`Please confirm your choice for ${REVIEW_FIELD_META[missingField].label}.`);
+        setWizardStep(missingField);
+        return;
+      }
+    }
 
     setIsSubmitting(true);
     setActionError(null);
@@ -371,7 +520,6 @@ export const AccessApprovalsScreen: React.FC = () => {
         });
 
         if (error) {
-          // If concurrency check failed, alert Accountant
           if (error.message.includes('Stale review') || error.message.includes('version')) {
             setActionError(
               'Concurrency Alert: The applicant submitted a new profile version while you were reviewing. Please close and reload the latest submission.'
@@ -446,6 +594,8 @@ export const AccessApprovalsScreen: React.FC = () => {
   };
 
   const filteredRequests = requests.filter((r) => r.status === statusFilter);
+  const displayedMemberMatches = memberSearchResult.matches.slice(0, 100);
+  const hasMoreMemberMatches = memberSearchResult.matches.length > 100;
 
   return (
     <div className="space-y-6">
@@ -465,8 +615,9 @@ export const AccessApprovalsScreen: React.FC = () => {
         {/* Tab Filters */}
         <div className="flex bg-slate-900 p-1 rounded-xl border border-slate-800 text-xs font-medium flex-wrap gap-1">
           <button
+            type="button"
             onClick={() => setStatusFilter('pending')}
-            className={`px-3 py-1.5 rounded-lg transition-colors flex items-center gap-1.5 ${
+            className={`px-3 py-1.5 rounded-lg transition-colors flex items-center gap-1.5 cursor-pointer ${
               statusFilter === 'pending'
                 ? 'bg-amber-500/20 text-amber-300 font-semibold border border-amber-500/30'
                 : 'text-slate-400 hover:text-slate-200'
@@ -476,8 +627,9 @@ export const AccessApprovalsScreen: React.FC = () => {
             <span>Pending ({requests.filter((r) => r.status === 'pending').length})</span>
           </button>
           <button
+            type="button"
             onClick={() => setStatusFilter('approved')}
-            className={`px-3 py-1.5 rounded-lg transition-colors ${
+            className={`px-3 py-1.5 rounded-lg transition-colors cursor-pointer ${
               statusFilter === 'approved'
                 ? 'bg-slate-800 text-white font-semibold'
                 : 'text-slate-400 hover:text-slate-200'
@@ -486,8 +638,9 @@ export const AccessApprovalsScreen: React.FC = () => {
             Approved
           </button>
           <button
+            type="button"
             onClick={() => setStatusFilter('returned_for_correction')}
-            className={`px-3 py-1.5 rounded-lg transition-colors ${
+            className={`px-3 py-1.5 rounded-lg transition-colors cursor-pointer ${
               statusFilter === 'returned_for_correction'
                 ? 'bg-slate-800 text-white font-semibold'
                 : 'text-slate-400 hover:text-slate-200'
@@ -496,8 +649,9 @@ export const AccessApprovalsScreen: React.FC = () => {
             Returned ({requests.filter((r) => r.status === 'returned_for_correction').length})
           </button>
           <button
+            type="button"
             onClick={() => setStatusFilter('rejected')}
-            className={`px-3 py-1.5 rounded-lg transition-colors ${
+            className={`px-3 py-1.5 rounded-lg transition-colors cursor-pointer ${
               statusFilter === 'rejected'
                 ? 'bg-slate-800 text-white font-semibold'
                 : 'text-slate-400 hover:text-slate-200'
@@ -514,15 +668,99 @@ export const AccessApprovalsScreen: React.FC = () => {
         <div className="space-y-1">
           <strong className="text-white block font-semibold">Accountant Verification Protocol</strong>
           <p className="text-slate-400 text-[11px] leading-relaxed">
-            Google authentication alone never grants access to church financial records. As the church Accountant,
-            you review the applicant's submitted Date of Birth, Phone, Gender, and Village / City Name, compare
-            them against existing church records, and select which final values to update.
+            Google authentication alone never grants access to church financial records. Review each
+            applicant step by step—search and select an existing church member or create a new one,
+            then confirm each field individually before approving access.
           </p>
         </div>
       </div>
 
-      {/* Requests Table */}
-      <div className="bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden shadow-xl">
+      {/* Mobile Cards View (<= md) */}
+      <div className="space-y-3 md:hidden">
+        {isLoading ? (
+          <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 text-center text-xs text-slate-500">
+            Loading access requests...
+          </div>
+        ) : filteredRequests.length === 0 ? (
+          <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 text-center text-xs text-slate-500">
+            No access requests currently in {statusFilter.replace(/_/g, ' ')} status.
+          </div>
+        ) : (
+          filteredRequests.map((req) => (
+            <div
+              key={req.id}
+              className="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-3 text-xs"
+            >
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="font-semibold text-white text-sm truncate">
+                    {req.applicant_name}
+                  </div>
+                  <div className="font-mono text-[11px] text-sky-300 truncate">
+                    {req.applicant_email}
+                  </div>
+                </div>
+                <span className="font-mono text-[11px] text-slate-400 shrink-0">
+                  v{req.submission_version || 1}
+                </span>
+              </div>
+
+              <div className="text-[11px] text-slate-400 font-mono tabular-nums space-y-0.5">
+                <div>
+                  {req.applicant_phone || 'No phone'} · {req.village_name || 'No village'}
+                </div>
+                <div>
+                  DOB: {req.date_of_birth || '—'} ·{' '}
+                  {req.gender ? GENDER_LABELS[req.gender] : '—'}
+                </div>
+              </div>
+
+              {req.status === 'pending' ? (
+                <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-800">
+                  <button
+                    type="button"
+                    onClick={() => openApproveModal(req)}
+                    className="flex-1 min-h-[44px] px-3 py-2 bg-emerald-600 hover:bg-emerald-500 text-white font-semibold rounded-xl transition-colors cursor-pointer text-xs whitespace-nowrap"
+                  >
+                    Review &amp; Map
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setReturnTargetRequest(req);
+                      setIsReturnModalOpen(true);
+                    }}
+                    className="min-h-[44px] px-3 py-2 bg-slate-800 hover:bg-orange-950/60 text-orange-400 rounded-xl transition-colors cursor-pointer text-xs"
+                  >
+                    Return
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setRejectTargetRequest(req);
+                      setIsRejectModalOpen(true);
+                    }}
+                    className="min-h-[44px] px-3 py-2 bg-slate-800 hover:bg-red-950/60 text-red-400 rounded-xl transition-colors cursor-pointer text-xs"
+                  >
+                    Reject
+                  </button>
+                </div>
+              ) : (
+                <div className="text-[11px] font-mono text-slate-400 pt-2 border-t border-slate-800">
+                  {req.decision_reason
+                    ? req.decision_reason
+                    : req.decided_at
+                    ? `Decided ${new Date(req.decided_at).toLocaleDateString('en-IN')}`
+                    : 'Processed'}
+                </div>
+              )}
+            </div>
+          ))
+        )}
+      </div>
+
+      {/* Desktop Table View (md+) */}
+      <div className="hidden md:block bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden shadow-xl">
         <div className="overflow-x-auto">
           <table className="w-full text-left text-xs border-collapse">
             <thead>
@@ -546,7 +784,7 @@ export const AccessApprovalsScreen: React.FC = () => {
               ) : filteredRequests.length === 0 ? (
                 <tr>
                   <td colSpan={7} className="py-8 text-center text-slate-500">
-                    No access requests currently in {statusFilter} status.
+                    No access requests currently in {statusFilter.replace(/_/g, ' ')} status.
                   </td>
                 </tr>
               ) : (
@@ -554,7 +792,9 @@ export const AccessApprovalsScreen: React.FC = () => {
                   <tr key={req.id} className="hover:bg-slate-800/40 transition-colors">
                     <td className="py-3 px-4">
                       <div className="font-semibold text-white">{req.applicant_name}</div>
-                      <div className="font-mono text-[11px] text-slate-400">{req.applicant_phone || 'No phone'}</div>
+                      <div className="font-mono text-[11px] text-slate-400">
+                        {req.applicant_phone || 'No phone'}
+                      </div>
                     </td>
                     <td className="py-3 px-4 font-mono text-slate-300 text-[11px]">
                       {req.applicant_email}
@@ -590,12 +830,14 @@ export const AccessApprovalsScreen: React.FC = () => {
                       {req.status === 'pending' && (
                         <>
                           <button
+                            type="button"
                             onClick={() => openApproveModal(req)}
                             className="px-3 py-1 bg-emerald-600 hover:bg-emerald-500 text-white font-medium rounded-lg transition-colors cursor-pointer text-xs"
                           >
                             Review &amp; Map
                           </button>
                           <button
+                            type="button"
                             onClick={() => {
                               setReturnTargetRequest(req);
                               setIsReturnModalOpen(true);
@@ -606,6 +848,7 @@ export const AccessApprovalsScreen: React.FC = () => {
                             Return
                           </button>
                           <button
+                            type="button"
                             onClick={() => {
                               setRejectTargetRequest(req);
                               setIsRejectModalOpen(true);
@@ -619,7 +862,10 @@ export const AccessApprovalsScreen: React.FC = () => {
                       {req.status !== 'pending' && (
                         <div className="text-slate-500 text-[11px] font-mono">
                           {req.decision_reason ? (
-                            <span title={req.decision_reason} className="truncate max-w-[120px] inline-block">
+                            <span
+                              title={req.decision_reason}
+                              className="truncate max-w-[120px] inline-block"
+                            >
                               {req.decision_reason}
                             </span>
                           ) : req.decided_at ? (
@@ -638,324 +884,641 @@ export const AccessApprovalsScreen: React.FC = () => {
         </div>
       </div>
 
-      {/* SIDE-BY-SIDE VERIFY & APPROVE MODAL */}
+      {/* STEP-BY-STEP MOBILE-FIRST REVIEW & MAP WIZARD MODAL */}
       {isApproveModalOpen && selectedRequest && (
         <Modal
           isOpen={isApproveModalOpen}
           onClose={() => setIsApproveModalOpen(false)}
-          title={`Review & Map Member: ${selectedRequest.applicant_name}`}
-          maxWidth="3xl"
+          title={`Review & Map: ${selectedRequest.applicant_name}`}
+          maxWidth="xl"
         >
-          <form onSubmit={handleApproveSubmit} className="space-y-5 text-xs">
+          <form onSubmit={handleApproveSubmit} className="space-y-4 text-xs">
+            {/* Step Progress Indicator */}
+            <div className="space-y-2">
+              <div className="flex items-center justify-between text-[11px] text-slate-400 font-mono tabular-nums">
+                <span className="text-sky-300 font-semibold">
+                  Step {currentStepIndex + 1} of {totalSteps}
+                  {' · '}
+                  {wizardStep === 'select_member'
+                    ? 'Select Mapping Mode'
+                    : wizardStep === 'summary'
+                    ? 'Confirm & Approve'
+                    : REVIEW_FIELD_META[wizardStep].label}
+                </span>
+                <span>v{selectedRequest.submission_version}</span>
+              </div>
+              <div className="grid gap-1" style={{ gridTemplateColumns: `repeat(${totalSteps}, minmax(0, 1fr))` }}>
+                {activeStepFlow.map((stepId, idx) => {
+                  const isCompleted = idx < currentStepIndex;
+                  const isActive = idx === currentStepIndex;
+                  return (
+                    <div
+                      key={stepId}
+                      className={`h-1.5 rounded-full transition-colors ${
+                        isActive
+                          ? 'bg-sky-400'
+                          : isCompleted
+                          ? 'bg-emerald-500'
+                          : 'bg-slate-800'
+                      }`}
+                    />
+                  );
+                })}
+              </div>
+            </div>
+
             {actionError && (
-              <div className="p-3 bg-red-500/10 border border-red-500/30 text-red-300 rounded-xl flex items-start gap-2">
+              <div
+                role="alert"
+                className="p-3 bg-red-500/10 border border-red-500/30 text-red-300 rounded-xl flex items-start gap-2"
+              >
                 <AlertCircle className="w-4 h-4 text-red-400 shrink-0 mt-0.5" />
                 <span>{actionError}</span>
               </div>
             )}
 
-            {/* Applicant Summary Header */}
-            <div className="bg-slate-950 p-3.5 rounded-xl border border-slate-800 grid grid-cols-2 sm:grid-cols-4 gap-3 text-[11px]">
-              <div>
-                <span className="text-slate-500 block">Applicant:</span>
-                <span className="text-white font-medium">{selectedRequest.applicant_name}</span>
-              </div>
-              <div className="min-w-0">
-                <span className="text-slate-500 block">Google Email:</span>
-                <span className="text-sky-300 font-mono block truncate" title={selectedRequest.applicant_email}>
-                  {selectedRequest.applicant_email}
-                </span>
-              </div>
-              <div>
-                <span className="text-slate-500 block">Submission:</span>
-                <span className="text-amber-400 font-mono">v{selectedRequest.submission_version} (Current)</span>
-              </div>
-              <div className="min-w-0">
-                <span className="text-slate-500 block">Target Church:</span>
-                <span className="text-slate-300 block truncate">{activeChurch?.name}</span>
-              </div>
-            </div>
-
-            {/* Approval Mode Toggle */}
-            <div className="space-y-1.5">
-              <label className="block text-slate-300 font-semibold">Member Mapping Mode</label>
-              <div className="grid grid-cols-2 gap-2">
-                <button
-                  type="button"
-                  onClick={() => setApprovalMode('link_existing')}
-                  className={`p-3 rounded-xl border text-left transition-all flex items-start gap-2.5 ${
-                    approvalMode === 'link_existing'
-                      ? 'bg-sky-500/15 border-sky-500/40 text-sky-200 shadow'
-                      : 'bg-slate-950 border-slate-800 text-slate-400 hover:border-slate-700'
-                  }`}
-                >
-                  <LinkIcon className="w-4 h-4 shrink-0 mt-0.5" />
-                  <div>
-                    <strong className="block text-white text-xs">Map to Existing Church Member</strong>
-                    <span className="text-[10px] text-slate-400">
-                      Link account to an existing roster entry with side-by-side reconciliation
+            {/* STEP 1: MAPPING MODE + SEARCHABLE CHURCH MEMBER PICKER */}
+            {wizardStep === 'select_member' && (
+              <div className="space-y-4">
+                {/* Compact Applicant Info */}
+                <div className="bg-slate-950 p-3 rounded-xl border border-slate-800 space-y-1 text-[11px]">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-semibold text-white text-xs truncate">
+                      {selectedRequest.applicant_name}
+                    </span>
+                    <span className="text-slate-400 font-mono shrink-0">
+                      {selectedRequest.applicant_phone || 'No phone'}
                     </span>
                   </div>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setApprovalMode('create_new')}
-                  className={`p-3 rounded-xl border text-left transition-all flex items-start gap-2.5 ${
-                    approvalMode === 'create_new'
-                      ? 'bg-sky-500/15 border-sky-500/40 text-sky-200 shadow'
-                      : 'bg-slate-950 border-slate-800 text-slate-400 hover:border-slate-700'
-                  }`}
-                >
-                  <UserPlus className="w-4 h-4 shrink-0 mt-0.5" />
-                  <div>
-                    <strong className="block text-white text-xs">Create New Member &amp; Approve</strong>
-                    <span className="text-[10px] text-slate-400">
-                      Issue a new member number in this church from reviewed values
-                    </span>
+                  <div className="text-sky-300 font-mono truncate">
+                    {selectedRequest.applicant_email}
                   </div>
-                </button>
-              </div>
-            </div>
+                  <div className="text-slate-400 truncate">
+                    {selectedRequest.village_name || 'No village'} ·{' '}
+                    {selectedRequest.date_of_birth || 'No DOB'}
+                  </div>
+                </div>
 
-            {/* Existing Member Dropdown Selector */}
-            {approvalMode === 'link_existing' && (
-              <div>
-                <label className="block text-slate-300 font-medium mb-1">
-                  Select Existing Church Member <span className="text-red-400">*</span>
-                </label>
-                <select
-                  value={chosenMemberId}
-                  onChange={(e) => setChosenMemberId(e.target.value)}
-                  required
-                  className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-white focus:outline-none focus:border-sky-500"
-                >
-                  {members.map((m) => (
-                    <option key={m.id} value={m.id}>
-                      {m.full_name} ({m.member_number}) {m.village_name ? `• ${m.village_name}` : ''} [{m.membership_status}]
-                    </option>
-                  ))}
-                </select>
-                <p className="text-[11px] text-slate-500 mt-1">
-                  Reconciling with an Inactive member preserves their Inactive status (only active/inactive accountant toggles can change it).
-                </p>
+                {/* Mapping Mode Toggle */}
+                <div className="space-y-1.5">
+                  <label className="block text-slate-300 font-semibold">
+                    How should this applicant be approved?
+                  </label>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => handleSwitchApprovalMode('link_existing')}
+                      className={`min-h-[56px] p-3 rounded-xl border text-left transition-colors flex items-start gap-2.5 cursor-pointer ${
+                        approvalMode === 'link_existing'
+                          ? 'bg-sky-500/15 border-sky-500/50 text-sky-100'
+                          : 'bg-slate-950 border-slate-800 text-slate-400 hover:border-slate-700'
+                      }`}
+                    >
+                      <LinkIcon className="w-4 h-4 shrink-0 mt-0.5 text-sky-400" />
+                      <div>
+                        <strong className="block text-white text-xs">
+                          Map to Existing Member
+                        </strong>
+                        <span className="text-[11px] text-slate-400 block mt-0.5">
+                          Search member &amp; verify each field one by one
+                        </span>
+                      </div>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => handleSwitchApprovalMode('create_new')}
+                      className={`min-h-[56px] p-3 rounded-xl border text-left transition-colors flex items-start gap-2.5 cursor-pointer ${
+                        approvalMode === 'create_new'
+                          ? 'bg-sky-500/15 border-sky-500/50 text-sky-100'
+                          : 'bg-slate-950 border-slate-800 text-slate-400 hover:border-slate-700'
+                      }`}
+                    >
+                      <UserPlus className="w-4 h-4 shrink-0 mt-0.5 text-emerald-400" />
+                      <div>
+                        <strong className="block text-white text-xs">
+                          Create New Member
+                        </strong>
+                        <span className="text-[11px] text-slate-400 block mt-0.5">
+                          Skip field steps &amp; confirm new member creation
+                        </span>
+                      </div>
+                    </button>
+                  </div>
+                </div>
+
+                {/* Searchable Existing Member Selector */}
+                {approvalMode === 'link_existing' && (
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <label
+                        htmlFor="member-mapping-search"
+                        className="text-slate-300 font-semibold"
+                      >
+                        Search &amp; Select Existing Member <span className="text-red-400">*</span>
+                      </label>
+                      <span className="text-[11px] text-slate-400 font-mono tabular-nums">
+                        {memberSearchResult.matches.length} of {members.length}
+                      </span>
+                    </div>
+
+                    <div className="relative">
+                      <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                      <input
+                        id="member-mapping-search"
+                        type="text"
+                        value={memberSearchQuery}
+                        onChange={(e) => setMemberSearchQuery(e.target.value)}
+                        placeholder="Search by name, member ID, village, or phone..."
+                        className="w-full min-h-[44px] bg-slate-950 border border-slate-700 rounded-xl pl-9 pr-9 py-2 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-sky-500"
+                      />
+                      {memberSearchQuery && (
+                        <button
+                          type="button"
+                          onClick={() => setMemberSearchQuery('')}
+                          aria-label="Clear member search"
+                          className="absolute right-1.5 top-1/2 -translate-y-1/2 min-h-[36px] min-w-[36px] flex items-center justify-center text-slate-400 hover:text-white rounded-lg cursor-pointer"
+                        >
+                          <X className="w-4 h-4" />
+                        </button>
+                      )}
+                    </div>
+
+                    <div
+                      role="listbox"
+                      aria-label="Existing church members"
+                      className="max-h-[220px] overflow-y-auto border border-slate-800 rounded-xl bg-slate-950 divide-y divide-slate-800/70"
+                    >
+                      {displayedMemberMatches.length === 0 ? (
+                        <div className="p-4 text-center space-y-2">
+                          <p className="text-xs text-slate-400">
+                            No existing church members match &ldquo;{memberSearchQuery}&rdquo;.
+                          </p>
+                          <div className="flex flex-wrap items-center justify-center gap-2">
+                            {memberSearchQuery && (
+                              <button
+                                type="button"
+                                onClick={() => setMemberSearchQuery('')}
+                                className="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-lg text-[11px] font-medium cursor-pointer"
+                              >
+                                Clear Search
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => handleSwitchApprovalMode('create_new')}
+                              className="px-3 py-1.5 bg-sky-600 hover:bg-sky-500 text-white rounded-lg text-[11px] font-medium cursor-pointer"
+                            >
+                              Switch to Create New Member
+                            </button>
+                          </div>
+                        </div>
+                      ) : (
+                        displayedMemberMatches.map((m) => {
+                          const isSelected = chosenMemberId === m.id;
+                          const isSuggested = suggestedMemberIdSet.has(m.id);
+                          return (
+                            <button
+                              key={m.id}
+                              type="button"
+                              role="option"
+                              aria-selected={isSelected}
+                              onClick={() => handleSelectExistingMember(m.id)}
+                              className={`w-full min-h-[56px] px-3.5 py-2.5 text-left transition-colors flex items-center justify-between gap-2 cursor-pointer ${
+                                isSelected
+                                  ? 'bg-sky-500/15 text-white'
+                                  : 'hover:bg-slate-900 text-slate-200'
+                              }`}
+                            >
+                              <div className="min-w-0 space-y-0.5">
+                                <div className="flex items-center gap-2 flex-wrap">
+                                  <span className="font-semibold text-xs text-white truncate">
+                                    {m.full_name}
+                                  </span>
+                                  {isSuggested && (
+                                    <span className="text-[10px] text-emerald-400 font-medium">
+                                      Suggested match
+                                    </span>
+                                  )}
+                                </div>
+                                <div className="text-[11px] text-slate-400 font-mono tabular-nums truncate">
+                                  {m.member_number}
+                                  {' · '}
+                                  {m.village_name || 'No village'}
+                                  {' · '}
+                                  {m.contact_phone || 'No phone'}
+                                  {' · '}
+                                  <span
+                                    className={
+                                      m.membership_status === 'active'
+                                        ? 'text-emerald-400'
+                                        : 'text-amber-400'
+                                    }
+                                  >
+                                    {m.membership_status}
+                                  </span>
+                                </div>
+                              </div>
+
+                              <span
+                                className={`w-5 h-5 rounded-full border flex items-center justify-center shrink-0 ${
+                                  isSelected
+                                    ? 'bg-sky-500 border-sky-400 text-white'
+                                    : 'border-slate-700'
+                                }`}
+                              >
+                                {isSelected && <Check className="w-3 h-3" />}
+                              </span>
+                            </button>
+                          );
+                        })
+                      )}
+                    </div>
+
+                    {hasMoreMemberMatches && (
+                      <p className="text-[11px] text-slate-400">
+                        Showing top 100 matches. Refine your search to narrow{' '}
+                        {memberSearchResult.matches.length - 100} additional members.
+                      </p>
+                    )}
+
+                    <div className="text-[11px] text-slate-400">
+                      {selectedExistingMember ? (
+                        <span className="text-emerald-300 font-medium">
+                          Selected: {selectedExistingMember.full_name} (
+                          {selectedExistingMember.member_number})
+                        </span>
+                      ) : (
+                        <span>
+                          Tap a member row above to continue to step-by-step field verification.
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                {/* Create-New Duplicate Notice & Direct Summary Explanation */}
+                {approvalMode === 'create_new' && (
+                  <div className="space-y-3">
+                    {duplicateWarning && (
+                      <div className="bg-amber-500/10 border border-amber-500/30 rounded-xl p-3 text-xs text-amber-200 flex items-start gap-2">
+                        <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+                        <span>
+                          <strong>Possible Duplicate Warning:</strong> An existing member shares
+                          this name or phone number. Consider switching to{' '}
+                          <em>Map to Existing Member</em> above to search and link instead.
+                        </span>
+                      </div>
+                    )}
+                    <div className="bg-slate-950 border border-slate-800 rounded-xl p-3 text-[11px] text-slate-300 leading-relaxed">
+                      A new church member number will be issued using the applicant&apos;s submitted
+                      profile values. Tap <strong className="text-white">Next</strong> to review
+                      and confirm on the summary screen.
+                    </div>
+                  </div>
+                )}
               </div>
             )}
 
-            {/* Duplicate Member Warning */}
-            {duplicateWarning && (
-              <div className="bg-amber-500/10 border border-amber-500/30 rounded-xl p-3 text-xs text-amber-200 flex items-start gap-2">
-                <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
-                <span>
-                  <strong>Possible Duplicate Warning:</strong> A member with a matching name or phone number
-                  already exists on this church's roster. Consider mapping to the existing member instead of creating a duplicate.
-                </span>
-              </div>
-            )}
+            {/* STEPS 2–6: ONE FIELD PER SCREEN WITH MANDATORY EXPLICIT CHOICE */}
+            {isFieldStep(wizardStep) && selectedExistingMember && (
+              <div className="space-y-4">
+                <div className="space-y-1">
+                  <div className="text-[11px] text-slate-400 font-mono truncate">
+                    Mapping to {selectedExistingMember.full_name} (
+                    {selectedExistingMember.member_number})
+                  </div>
+                  <h3 className="text-sm font-semibold text-white">
+                    {REVIEW_FIELD_META[wizardStep].label}
+                  </h3>
+                  <p className="text-[11px] text-slate-400">
+                    {REVIEW_FIELD_META[wizardStep].prompt}
+                  </p>
+                </div>
 
-            {/* SIDE-BY-SIDE RECONCILIATION TABLE */}
-            <div className="space-y-2">
-              <div className="flex items-center justify-between">
-                <label className="text-slate-300 font-semibold block">
-                  Side-by-Side Field Reconciliation
-                </label>
-                <span className="text-[11px] text-slate-400">
-                  Select whether to keep existing record, apply applicant value, or enter custom correction
-                </span>
-              </div>
+                {(() => {
+                  const vals = getFieldDisplayValues(wizardStep);
+                  const currentChoice = choices[wizardStep];
 
-              <div className="border border-slate-800 rounded-2xl overflow-hidden bg-slate-950">
-                <table className="w-full text-left text-xs border-collapse">
-                  <thead>
-                    <tr className="border-b border-slate-800 bg-slate-900/80 text-slate-400 font-medium">
-                      <th className="py-2.5 px-3">Field</th>
-                      <th className="py-2.5 px-3">Existing Member</th>
-                      <th className="py-2.5 px-3">Applicant Value</th>
-                      <th className="py-2.5 px-3">Choice</th>
-                      <th className="py-2.5 px-3 text-emerald-400">Final Reviewed Value</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-800/60 text-slate-300">
-                    {/* Full Name */}
-                    <tr>
-                      <td className="py-2.5 px-3 font-medium text-white">Full Name</td>
-                      <td className="py-2.5 px-3 text-slate-400">{selectedExistingMember?.full_name || '—'}</td>
-                      <td className="py-2.5 px-3 text-sky-300">{selectedRequest.applicant_name}</td>
-                      <td className="py-2.5 px-3">
-                        <select
-                          value={choices.fullName}
-                          onChange={(e) => setChoices({ ...choices, fullName: e.target.value as MergeChoice })}
-                          className="bg-slate-900 border border-slate-700 text-xs rounded-lg px-2 py-1 text-white"
+                  return (
+                    <div className="space-y-2.5">
+                      {/* Option A: Existing Member Value */}
+                      <button
+                        type="button"
+                        aria-pressed={currentChoice === 'existing'}
+                        onClick={() => {
+                          setChoices({ ...choices, [wizardStep]: 'existing' });
+                          setActionError(null);
+                        }}
+                        className={`w-full min-h-[56px] p-3.5 rounded-xl border text-left transition-colors flex items-center justify-between gap-3 cursor-pointer ${
+                          currentChoice === 'existing'
+                            ? 'bg-sky-500/15 border-sky-500 text-white'
+                            : 'bg-slate-950 border-slate-800 text-slate-300 hover:border-slate-700'
+                        }`}
+                      >
+                        <div className="min-w-0 space-y-0.5">
+                          <span className="text-[11px] text-slate-400 block">
+                            Keep Existing Member Value
+                          </span>
+                          <span className="text-sm font-semibold text-white block break-words">
+                            {vals.existing}
+                          </span>
+                        </div>
+                        <span
+                          className={`w-5 h-5 rounded-full border flex items-center justify-center shrink-0 ${
+                            currentChoice === 'existing'
+                              ? 'bg-sky-500 border-sky-400 text-white'
+                              : 'border-slate-700'
+                          }`}
                         >
-                          <option value="applicant">Applicant</option>
-                          <option value="existing">Existing</option>
-                          <option value="custom">Custom</option>
-                        </select>
-                        {choices.fullName === 'custom' && (
-                          <input
-                            type="text"
-                            value={customValues.fullName}
-                            onChange={(e) => setCustomValues({ ...customValues, fullName: e.target.value })}
-                            className="mt-1 w-full bg-slate-900 border border-slate-700 text-xs rounded px-2 py-0.5 text-white"
-                          />
-                        )}
-                      </td>
-                      <td className="py-2.5 px-3 font-semibold text-emerald-300">{finalFullName || '—'}</td>
-                    </tr>
+                          {currentChoice === 'existing' && <Check className="w-3 h-3" />}
+                        </span>
+                      </button>
 
-                    {/* Date of Birth */}
-                    <tr>
-                      <td className="py-2.5 px-3 font-medium text-white">Date of Birth</td>
-                      <td className="py-2.5 px-3 text-slate-400 font-mono">{selectedExistingMember?.date_of_birth || 'Not recorded'}</td>
-                      <td className="py-2.5 px-3 text-sky-300 font-mono">{selectedRequest.date_of_birth || '—'}</td>
-                      <td className="py-2.5 px-3">
-                        <select
-                          value={choices.dateOfBirth}
-                          onChange={(e) => setChoices({ ...choices, dateOfBirth: e.target.value as MergeChoice })}
-                          className="bg-slate-900 border border-slate-700 text-xs rounded-lg px-2 py-1 text-white"
+                      {/* Option B: Applicant Submitted Value */}
+                      <button
+                        type="button"
+                        aria-pressed={currentChoice === 'applicant'}
+                        onClick={() => {
+                          setChoices({ ...choices, [wizardStep]: 'applicant' });
+                          setActionError(null);
+                        }}
+                        className={`w-full min-h-[56px] p-3.5 rounded-xl border text-left transition-colors flex items-center justify-between gap-3 cursor-pointer ${
+                          currentChoice === 'applicant'
+                            ? 'bg-sky-500/15 border-sky-500 text-white'
+                            : 'bg-slate-950 border-slate-800 text-slate-300 hover:border-slate-700'
+                        }`}
+                      >
+                        <div className="min-w-0 space-y-0.5">
+                          <span className="text-[11px] text-sky-400 block">
+                            Use Applicant Submitted Value
+                          </span>
+                          <span className="text-sm font-semibold text-sky-200 block break-words">
+                            {vals.applicant}
+                          </span>
+                        </div>
+                        <span
+                          className={`w-5 h-5 rounded-full border flex items-center justify-center shrink-0 ${
+                            currentChoice === 'applicant'
+                              ? 'bg-sky-500 border-sky-400 text-white'
+                              : 'border-slate-700'
+                          }`}
                         >
-                          <option value="applicant">Applicant</option>
-                          <option value="existing">Existing</option>
-                          <option value="custom">Custom</option>
-                        </select>
-                        {choices.dateOfBirth === 'custom' && (
-                          <input
-                            type="date"
-                            value={customValues.dateOfBirth}
-                            onChange={(e) => setCustomValues({ ...customValues, dateOfBirth: e.target.value })}
-                            className="mt-1 w-full bg-slate-900 border border-slate-700 text-xs rounded px-2 py-0.5 text-white"
-                          />
-                        )}
-                      </td>
-                      <td className="py-2.5 px-3 font-mono text-emerald-300">{finalDateOfBirth || '—'}</td>
-                    </tr>
+                          {currentChoice === 'applicant' && <Check className="w-3 h-3" />}
+                        </span>
+                      </button>
 
-                    {/* Contact Phone */}
-                    <tr>
-                      <td className="py-2.5 px-3 font-medium text-white">Phone</td>
-                      <td className="py-2.5 px-3 text-slate-400 font-mono">{selectedExistingMember?.contact_phone || '—'}</td>
-                      <td className="py-2.5 px-3 text-sky-300 font-mono">{selectedRequest.applicant_phone || '—'}</td>
-                      <td className="py-2.5 px-3">
-                        <select
-                          value={choices.phone}
-                          onChange={(e) => setChoices({ ...choices, phone: e.target.value as MergeChoice })}
-                          className="bg-slate-900 border border-slate-700 text-xs rounded-lg px-2 py-1 text-white"
+                      {/* Option C: Custom Value */}
+                      <div
+                        className={`rounded-xl border transition-colors ${
+                          currentChoice === 'custom'
+                            ? 'bg-sky-500/10 border-sky-500'
+                            : 'bg-slate-950 border-slate-800 hover:border-slate-700'
+                        }`}
+                      >
+                        <button
+                          type="button"
+                          aria-pressed={currentChoice === 'custom'}
+                          onClick={() => {
+                            setChoices({ ...choices, [wizardStep]: 'custom' });
+                            setActionError(null);
+                          }}
+                          className="w-full min-h-[52px] p-3.5 text-left flex items-center justify-between gap-3 cursor-pointer"
                         >
-                          <option value="applicant">Applicant</option>
-                          <option value="existing">Existing</option>
-                          <option value="custom">Custom</option>
-                        </select>
-                        {choices.phone === 'custom' && (
-                          <input
-                            type="tel"
-                            value={customValues.phone}
-                            onChange={(e) => setCustomValues({ ...customValues, phone: e.target.value })}
-                            className="mt-1 w-full bg-slate-900 border border-slate-700 text-xs rounded px-2 py-0.5 text-white"
-                          />
-                        )}
-                      </td>
-                      <td className="py-2.5 px-3 font-mono text-emerald-300">{finalPhone || '—'}</td>
-                    </tr>
-
-                    {/* Village / City Name */}
-                    <tr>
-                      <td className="py-2.5 px-3 font-medium text-white">Village / City Name</td>
-                      <td className="py-2.5 px-3 text-slate-400">{selectedExistingMember?.village_name || '—'}</td>
-                      <td className="py-2.5 px-3 text-sky-300">{selectedRequest.village_name || '—'}</td>
-                      <td className="py-2.5 px-3">
-                        <select
-                          value={choices.villageName}
-                          onChange={(e) => setChoices({ ...choices, villageName: e.target.value as MergeChoice })}
-                          className="bg-slate-900 border border-slate-700 text-xs rounded-lg px-2 py-1 text-white"
-                        >
-                          <option value="applicant">Applicant</option>
-                          <option value="existing">Existing</option>
-                          <option value="custom">Custom</option>
-                        </select>
-                        {choices.villageName === 'custom' && (
-                          <VillageCityInput
-                            compact
-                            className="mt-1"
-                            value={customValues.villageName}
-                            onChange={(val) => setCustomValues({ ...customValues, villageName: val })}
-                            suggestions={villageOptions}
-                            onAddNewVillage={(newVillage) =>
-                              setCustomVillages((prev) => buildVillageSuggestions([...prev, newVillage]))
-                            }
-                            placeholder="Select or add village..."
-                          />
-                        )}
-                      </td>
-                      <td className="py-2.5 px-3 font-semibold text-emerald-300">{finalVillageName || '—'}</td>
-                    </tr>
-
-                    {/* Gender */}
-                    <tr>
-                      <td className="py-2.5 px-3 font-medium text-white">Gender</td>
-                      <td className="py-2.5 px-3 text-slate-400">{selectedExistingMember?.gender ? GENDER_LABELS[selectedExistingMember.gender] : '—'}</td>
-                      <td className="py-2.5 px-3 text-sky-300">{selectedRequest.gender ? GENDER_LABELS[selectedRequest.gender] : '—'}</td>
-                      <td className="py-2.5 px-3">
-                        <select
-                          value={choices.gender}
-                          onChange={(e) => setChoices({ ...choices, gender: e.target.value as MergeChoice })}
-                          className="bg-slate-900 border border-slate-700 text-xs rounded-lg px-2 py-1 text-white"
-                        >
-                          <option value="applicant">Applicant</option>
-                          <option value="existing">Existing</option>
-                          <option value="custom">Custom</option>
-                        </select>
-                        {choices.gender === 'custom' && (
-                          <select
-                            value={customValues.gender}
-                            onChange={(e) => setCustomValues({ ...customValues, gender: e.target.value })}
-                            className="mt-1 w-full bg-slate-900 border border-slate-700 text-xs rounded px-2 py-0.5 text-white"
+                          <div className="flex items-center gap-2 text-slate-200">
+                            <Edit3 className="w-4 h-4 text-amber-400 shrink-0" />
+                            <span className="font-semibold text-xs">Enter Custom Correction</span>
+                          </div>
+                          <span
+                            className={`w-5 h-5 rounded-full border flex items-center justify-center shrink-0 ${
+                              currentChoice === 'custom'
+                                ? 'bg-sky-500 border-sky-400 text-white'
+                                : 'border-slate-700'
+                            }`}
                           >
-                            <option value="">-- Choose --</option>
-                            <option value="male">Male</option>
-                            <option value="female">Female</option>
-                            <option value="other">Other</option>
-                            <option value="prefer_not_to_say">Prefer not to say</option>
-                          </select>
+                            {currentChoice === 'custom' && <Check className="w-3 h-3" />}
+                          </span>
+                        </button>
+
+                        {currentChoice === 'custom' && (
+                          <div className="px-3.5 pb-3.5 pt-0">
+                            {wizardStep === 'fullName' && (
+                              <input
+                                type="text"
+                                value={customValues.fullName}
+                                onChange={(e) =>
+                                  setCustomValues({ ...customValues, fullName: e.target.value })
+                                }
+                                placeholder="Enter corrected full name"
+                                className="w-full min-h-[44px] bg-slate-900 border border-slate-700 text-xs rounded-xl px-3 py-2 text-white focus:outline-none focus:border-sky-500"
+                              />
+                            )}
+                            {wizardStep === 'dateOfBirth' && (
+                              <input
+                                type="date"
+                                value={customValues.dateOfBirth}
+                                onChange={(e) =>
+                                  setCustomValues({ ...customValues, dateOfBirth: e.target.value })
+                                }
+                                className="w-full min-h-[44px] bg-slate-900 border border-slate-700 text-xs rounded-xl px-3 py-2 text-white focus:outline-none focus:border-sky-500"
+                              />
+                            )}
+                            {wizardStep === 'phone' && (
+                              <input
+                                type="tel"
+                                value={customValues.phone}
+                                onChange={(e) =>
+                                  setCustomValues({ ...customValues, phone: e.target.value })
+                                }
+                                placeholder="Enter 10-digit mobile number"
+                                className="w-full min-h-[44px] bg-slate-900 border border-slate-700 text-xs rounded-xl px-3 py-2 text-white focus:outline-none focus:border-sky-500"
+                              />
+                            )}
+                            {wizardStep === 'villageName' && (
+                              <VillageCityInput
+                                value={customValues.villageName}
+                                onChange={(val) =>
+                                  setCustomValues({ ...customValues, villageName: val })
+                                }
+                                suggestions={villageOptions}
+                                onAddNewVillage={(newVillage) =>
+                                  setCustomVillages((prev) =>
+                                    buildVillageSuggestions([...prev, newVillage])
+                                  )
+                                }
+                                placeholder="Select or add village..."
+                              />
+                            )}
+                            {wizardStep === 'gender' && (
+                              <select
+                                value={customValues.gender}
+                                onChange={(e) =>
+                                  setCustomValues({ ...customValues, gender: e.target.value })
+                                }
+                                className="w-full min-h-[44px] bg-slate-900 border border-slate-700 text-xs rounded-xl px-3 py-2 text-white focus:outline-none focus:border-sky-500"
+                              >
+                                <option value="">-- Choose Gender --</option>
+                                <option value="male">Male</option>
+                                <option value="female">Female</option>
+                                <option value="other">Other</option>
+                                <option value="prefer_not_to_say">Prefer not to say</option>
+                              </select>
+                            )}
+                          </div>
                         )}
-                      </td>
-                      <td className="py-2.5 px-3 font-semibold text-emerald-300">
-                        {finalGender ? GENDER_LABELS[finalGender as Gender] : '—'}
-                      </td>
-                    </tr>
-                  </tbody>
-                </table>
+                      </div>
+
+                      {!currentChoice && (
+                        <p className="text-[11px] text-amber-300/90 pt-1">
+                          Select one option above to unlock the Next button.
+                        </p>
+                      )}
+                    </div>
+                  );
+                })()}
               </div>
-            </div>
+            )}
 
-            <div className="p-3 bg-emerald-500/10 border border-emerald-500/20 rounded-xl text-emerald-300 text-[11px] leading-relaxed">
-              Approval links this verified Google account (UUID: <code className="font-mono text-emerald-200">{selectedRequest.user_id.slice(0, 8)}...</code>)
-              to the selected member record, updates the reconciled fields above, and grants <strong>Member</strong> role access.
-            </div>
+            {/* FINAL SUMMARY & CONFIRMATION STEP */}
+            {wizardStep === 'summary' && (
+              <div className="space-y-4">
+                <div className="bg-slate-950 border border-slate-800 rounded-xl p-3.5 space-y-1">
+                  <span className="text-[11px] text-slate-400 block">Approval Target</span>
+                  {approvalMode === 'link_existing' && selectedExistingMember ? (
+                    <div className="text-xs font-semibold text-white">
+                      Linking to {selectedExistingMember.full_name} (
+                      <span className="font-mono text-sky-300">
+                        {selectedExistingMember.member_number}
+                      </span>
+                      )
+                    </div>
+                  ) : (
+                    <div className="text-xs font-semibold text-emerald-300">
+                      Creating Brand-New Church Member Record
+                    </div>
+                  )}
+                </div>
 
-            {/* Modal Actions */}
-            <div className="flex items-center justify-end gap-3 pt-2 border-t border-slate-800">
-              <button
-                type="button"
-                onClick={() => setIsApproveModalOpen(false)}
-                className="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-white rounded-xl transition-colors cursor-pointer"
-              >
-                Cancel
-              </button>
+                {duplicateWarning && (
+                  <div className="bg-amber-500/10 border border-amber-500/30 rounded-xl p-3 text-xs text-amber-200 flex items-start gap-2">
+                    <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+                    <span>
+                      A member with a matching name or phone number already exists in this church.
+                      Use <strong>Back</strong> if you prefer to map to that existing member.
+                    </span>
+                  </div>
+                )}
 
-              <button
-                type="submit"
-                disabled={isSubmitting}
-                className="px-5 py-2 bg-emerald-600 hover:bg-emerald-500 text-white font-semibold rounded-xl transition-colors shadow-lg shadow-emerald-600/20 cursor-pointer flex items-center gap-2"
-              >
-                <CheckCircle2 className="w-4 h-4" />
-                <span>
-                  {isSubmitting
-                    ? 'Approving & Linking...'
-                    : approvalMode === 'create_new'
-                    ? 'Create Member & Approve'
-                    : 'Confirm Approval & Link'}
-                </span>
-              </button>
+                <div className="border border-slate-800 rounded-xl bg-slate-950 divide-y divide-slate-800/80">
+                  {REVIEW_FIELD_ORDER.map((fieldKey) => {
+                    const meta = REVIEW_FIELD_META[fieldKey];
+                    const vals = getFieldDisplayValues(fieldKey);
+                    const pickedChoice = choices[fieldKey];
+                    const sourceLabel =
+                      approvalMode === 'create_new'
+                        ? 'Applicant'
+                        : pickedChoice === 'existing'
+                        ? 'Existing'
+                        : pickedChoice === 'custom'
+                        ? 'Custom'
+                        : 'Applicant';
+
+                    return (
+                      <div
+                        key={fieldKey}
+                        className="p-3 flex items-center justify-between gap-3"
+                      >
+                        <div className="min-w-0">
+                          <div className="text-[11px] text-slate-400">
+                            {meta.label} · <span className="text-sky-400">{sourceLabel}</span>
+                          </div>
+                          <div className="text-xs font-semibold text-emerald-300 break-words mt-0.5">
+                            {vals.final}
+                          </div>
+                        </div>
+
+                        {approvalMode === 'link_existing' && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setActionError(null);
+                              setWizardStep(fieldKey);
+                            }}
+                            className="min-h-[36px] px-2.5 py-1 text-[11px] text-sky-400 hover:text-sky-300 hover:bg-slate-900 rounded-lg font-medium shrink-0 cursor-pointer"
+                          >
+                            Change
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+
+                <div className="p-3 bg-emerald-500/10 border border-emerald-500/20 rounded-xl text-emerald-300 text-[11px] leading-relaxed">
+                  Approval links this verified Google account (
+                  <code className="font-mono text-emerald-200">
+                    {selectedRequest.applicant_email}
+                  </code>
+                  ) and grants <strong>Member</strong> role access.
+                </div>
+              </div>
+            )}
+
+            {/* STICKY THUMB-FRIENDLY WIZARD NAVIGATION FOOTER */}
+            <div className="flex items-center justify-between gap-2.5 pt-3 border-t border-slate-800 sticky bottom-0 bg-slate-900">
+              {currentStepIndex === 0 ? (
+                <button
+                  type="button"
+                  onClick={() => setIsApproveModalOpen(false)}
+                  className="min-h-[44px] px-4 py-2 bg-slate-800 hover:bg-slate-700 text-white rounded-xl transition-colors cursor-pointer"
+                >
+                  Cancel
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={handlePrevStep}
+                  className="min-h-[44px] px-4 py-2 bg-slate-800 hover:bg-slate-700 text-white rounded-xl transition-colors cursor-pointer flex items-center gap-1.5"
+                >
+                  <ArrowLeft className="w-4 h-4" />
+                  <span>Back</span>
+                </button>
+              )}
+
+              {wizardStep !== 'summary' ? (
+                <button
+                  type="button"
+                  onClick={handleNextStep}
+                  disabled={!canAdvanceFromCurrentStep}
+                  className={`min-h-[44px] px-5 py-2 font-semibold rounded-xl transition-colors flex items-center gap-1.5 ${
+                    canAdvanceFromCurrentStep
+                      ? 'bg-sky-600 hover:bg-sky-500 text-white shadow-lg shadow-sky-600/20 cursor-pointer'
+                      : 'bg-slate-800 text-slate-500 cursor-not-allowed'
+                  }`}
+                >
+                  <span>
+                    {approvalMode === 'create_new' && wizardStep === 'select_member'
+                      ? 'Continue to Summary'
+                      : 'Next'}
+                  </span>
+                  <ArrowRight className="w-4 h-4" />
+                </button>
+              ) : (
+                <button
+                  type="submit"
+                  disabled={isSubmitting || !areAllLinkChoicesSelected}
+                  className="min-h-[44px] px-5 py-2 bg-emerald-600 hover:bg-emerald-500 disabled:bg-slate-800 disabled:text-slate-500 text-white font-semibold rounded-xl transition-colors shadow-lg shadow-emerald-600/20 cursor-pointer flex items-center gap-2"
+                >
+                  <CheckCircle2 className="w-4 h-4" />
+                  <span>
+                    {isSubmitting
+                      ? 'Approving & Linking...'
+                      : approvalMode === 'create_new'
+                      ? 'Create Member & Approve'
+                      : 'Confirm Approval & Link'}
+                  </span>
+                </button>
+              )}
             </div>
           </form>
         </Modal>

@@ -840,14 +840,18 @@ export interface FieldMergeOption<T> {
 }
 
 /**
- * Resolves a single field value based on Accountant selection
+ * Resolves a single field value based on Accountant selection.
+ * Returns null if no explicit choice has been selected yet.
  */
 export function resolveReviewedField<T>(
   existingValue: T | null | undefined,
   applicantValue: T | null | undefined,
-  choice: MergeChoice,
+  choice: MergeChoice | null | undefined,
   customValue?: T | null
 ): T | null {
+  if (!choice) {
+    return null;
+  }
   if (choice === 'custom' && customValue !== undefined && customValue !== null && customValue !== '') {
     return customValue;
   }
@@ -855,6 +859,96 @@ export function resolveReviewedField<T>(
     return applicantValue;
   }
   return existingValue ?? null;
+}
+
+/**
+ * Validates that an explicit reconciliation choice was picked (and custom value is non-empty when 'custom').
+ */
+export function isReviewFieldChoiceValid(
+  choice: MergeChoice | null | undefined,
+  customValue?: string | null
+): boolean {
+  if (!choice) return false;
+  if (choice === 'custom') {
+    return Boolean((customValue || '').trim());
+  }
+  return true;
+}
+
+export interface MemberMappingSearchCandidate {
+  id: string;
+  full_name: string;
+  member_number?: string | null;
+  village_name?: string | null;
+  contact_phone?: string | null;
+  membership_status?: MembershipStatus | string | null;
+}
+
+/**
+ * Filters church members across Full Name, Member ID, Village / City, and Phone Number.
+ * When search query is empty, prioritizes closest matches to the applicant's name or phone first.
+ */
+export function filterMembersForMapping<T extends MemberMappingSearchCandidate>(
+  members: T[],
+  query: string,
+  applicantContext?: {
+    applicantName?: string | null;
+    applicantPhone?: string | null;
+  }
+): {
+  matches: T[];
+  suggestedIds: string[];
+} {
+  const normalizedQuery = (query || '').trim().toLowerCase();
+  const queryDigits = normalizedQuery.replace(/\D/g, '');
+
+  const appNameLower = (applicantContext?.applicantName || '').trim().toLowerCase();
+  const appPhoneDigits = (applicantContext?.applicantPhone || '').replace(/\D/g, '');
+  const appPhoneTail = appPhoneDigits.length >= 6 ? appPhoneDigits.slice(-8) : '';
+
+  const isSuggestedMatch = (m: T): boolean => {
+    const nameLower = (m.full_name || '').trim().toLowerCase();
+    const phoneDigits = (m.contact_phone || '').replace(/\D/g, '');
+    const nameMatch =
+      Boolean(appNameLower) &&
+      (nameLower === appNameLower ||
+        nameLower.includes(appNameLower) ||
+        appNameLower.includes(nameLower));
+    const phoneMatch =
+      Boolean(appPhoneTail) && Boolean(phoneDigits) && phoneDigits.endsWith(appPhoneTail);
+    return nameMatch || phoneMatch;
+  };
+
+  const suggestedIds = members.filter(isSuggestedMatch).map((m) => m.id);
+  const suggestedSet = new Set(suggestedIds);
+
+  if (!normalizedQuery) {
+    const sorted = [...members].sort((a, b) => {
+      const aSug = suggestedSet.has(a.id) ? 0 : 1;
+      const bSug = suggestedSet.has(b.id) ? 0 : 1;
+      if (aSug !== bSug) return aSug - bSug;
+      return (a.full_name || '').localeCompare(b.full_name || '');
+    });
+    return { matches: sorted, suggestedIds };
+  }
+
+  const matched = members.filter((m) => {
+    const fullName = (m.full_name || '').toLowerCase();
+    const memberNumber = (m.member_number || '').toLowerCase();
+    const village = (m.village_name || '').toLowerCase();
+    const phoneRaw = (m.contact_phone || '').toLowerCase();
+    const phoneDigits = phoneRaw.replace(/\D/g, '');
+
+    return (
+      fullName.includes(normalizedQuery) ||
+      memberNumber.includes(normalizedQuery) ||
+      village.includes(normalizedQuery) ||
+      phoneRaw.includes(normalizedQuery) ||
+      (queryDigits.length >= 3 && phoneDigits.includes(queryDigits))
+    );
+  });
+
+  return { matches: matched, suggestedIds };
 }
 
 export interface MemberSelfProfileInput {
