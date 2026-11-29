@@ -2,6 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   getFinancialYear,
+  normalizeIsoDate,
+  isDateWithinRange,
+  formatIndianDisplayDate,
+  resolveReportDateRange,
   normalizeReceiptNumber,
   validateReceiptNumber,
   buildAutoReceiptPrefix,
@@ -59,6 +63,29 @@ test('Financial Year boundary: 31 March falls into ending FY, 1 April falls into
   // Mid-year check: November 8, 2026
   const fyNov = getFinancialYear('2026-11-08');
   assert.equal(fyNov.fyCode, '2026-27');
+
+  // UTC timestamp that is already April 1 in Asia/Kolkata (March 31 19:00 UTC = April 1 00:30 IST)
+  const istRollover = getFinancialYear(new Date('2026-03-31T19:00:00Z'));
+  assert.equal(istRollover.fyCode, '2026-27');
+  assert.equal(istRollover.startDate, '2026-04-01');
+  assert.equal(istRollover.endDate, '2027-03-31');
+
+  // Normalized ISO date range checks include March 31 timestamps and exclude Jan-Mar from next FY
+  assert.equal(normalizeIsoDate('2026-03-31T14:22:00Z'), '2026-03-31');
+  assert.equal(isDateWithinRange('2026-03-31T14:22:00Z', '2025-04-01', '2026-03-31'), true);
+  assert.equal(isDateWithinRange('2026-02-15', '2025-04-01', '2026-03-31'), true);
+  assert.equal(isDateWithinRange('2026-02-15', '2026-04-01', '2027-03-31'), false);
+  assert.equal(formatIndianDisplayDate('2025-04-01'), '01 Apr 2025');
+
+  const fullFyRange = resolveReportDateRange(fyMarch31);
+  assert.equal(fullFyRange.startDate, '2025-04-01');
+  assert.equal(fullFyRange.endDate, '2026-03-31');
+  assert.equal(fullFyRange.isCustomRange, false);
+
+  const customRange = resolveReportDateRange(fyMarch31, '2026-03-31', '2026-01-01');
+  assert.equal(customRange.startDate, '2026-01-01');
+  assert.equal(customRange.endDate, '2026-03-31');
+  assert.equal(customRange.isCustomRange, true);
 });
 
 test('Receipt number normalization trims whitespace and lowercases cleanly', () => {

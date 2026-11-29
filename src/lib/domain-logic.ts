@@ -238,24 +238,28 @@ export function validateReceiptNumber(raw: string | undefined | null): {
  * Asia/Kolkata timezone friendly.
  */
 export function getFinancialYear(dateInput: string | Date): FinancialYearInfo {
-  let date: Date;
+  let year: number;
+  let month: number; // 1-12 (1 = Jan, 4 = April)
+
   if (typeof dateInput === 'string') {
-    // Parse "YYYY-MM-DD" or ISO string
-    const parts = dateInput.split('T')[0].split('-');
-    if (parts.length === 3) {
-      const year = parseInt(parts[0], 10);
-      const month = parseInt(parts[1], 10) - 1; // 0-indexed
-      const day = parseInt(parts[2], 10);
-      date = new Date(year, month, day);
+    const trimmed = dateInput.trim();
+    const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(trimmed);
+    if (match) {
+      year = parseInt(match[1], 10);
+      month = parseInt(match[2], 10);
     } else {
-      date = new Date(dateInput);
+      const parsed = new Date(trimmed);
+      const istDate = parsed.toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+      const istParts = istDate.split('-');
+      year = parseInt(istParts[0], 10);
+      month = parseInt(istParts[1], 10);
     }
   } else {
-    date = dateInput;
+    const istDate = dateInput.toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+    const istParts = istDate.split('-');
+    year = parseInt(istParts[0], 10);
+    month = parseInt(istParts[1], 10);
   }
-
-  const year = date.getFullYear();
-  const month = date.getMonth() + 1; // 1-12 (1 = Jan, 4 = April)
 
   let startYear: number;
   let endYear: number;
@@ -2478,5 +2482,70 @@ export function splitIntoGraphemeClusters(text: string): string[] {
 
   return Array.from(text);
 }
+
+/**
+ * Normalizes a date or ISO timestamp string to YYYY-MM-DD.
+ */
+export function normalizeIsoDate(rawDate: string | null | undefined): string {
+  if (!rawDate || typeof rawDate !== 'string') return '';
+  const match = /^(\d{4}-\d{2}-\d{2})/.exec(rawDate.trim());
+  return match ? match[1] : '';
+}
+
+/**
+ * Checks whether a date or ISO timestamp falls inclusively inside [startDate, endDate].
+ */
+export function isDateWithinRange(
+  rawDate: string | null | undefined,
+  startDate: string,
+  endDate: string
+): boolean {
+  const datePart = normalizeIsoDate(rawDate);
+  const startPart = normalizeIsoDate(startDate);
+  const endPart = normalizeIsoDate(endDate);
+  if (!datePart || !startPart || !endPart) return false;
+  const minBound = startPart <= endPart ? startPart : endPart;
+  const maxBound = startPart <= endPart ? endPart : startPart;
+  return datePart >= minBound && datePart <= maxBound;
+}
+
+/**
+ * Formats an ISO YYYY-MM-DD date in readable Indian display style (e.g. "01 Apr 2025").
+ */
+export function formatIndianDisplayDate(isoDate: string): string {
+  const norm = normalizeIsoDate(isoDate);
+  if (!norm) return isoDate;
+  const [yr, mo, dy] = norm.split('-');
+  const monthIdx = parseInt(mo, 10) - 1;
+  const shortMonth = SHORT_MONTH_NAMES[monthIdx] || mo;
+  return `${dy} ${shortMonth} ${yr}`;
+}
+
+/**
+ * Resolves the active Financial Report date window, defaulting to the selected
+ * Indian Financial Year (1 April to next year 31 March) unless customized.
+ */
+export function resolveReportDateRange(
+  fyInfo: FinancialYearInfo,
+  customFrom?: string | null,
+  customTo?: string | null
+): {
+  startDate: string;
+  endDate: string;
+  isCustomRange: boolean;
+} {
+  const fromNorm = normalizeIsoDate(customFrom);
+  const toNorm = normalizeIsoDate(customTo);
+  const rawStart = fromNorm || fyInfo.startDate;
+  const rawEnd = toNorm || fyInfo.endDate;
+  const startDate = rawStart <= rawEnd ? rawStart : rawEnd;
+  const endDate = rawStart <= rawEnd ? rawEnd : rawStart;
+  return {
+    startDate,
+    endDate,
+    isCustomRange: startDate !== fyInfo.startDate || endDate !== fyInfo.endDate,
+  };
+}
+
 
 

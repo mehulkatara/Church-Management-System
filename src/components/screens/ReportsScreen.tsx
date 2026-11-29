@@ -14,8 +14,12 @@ import {
   formatINR,
   formatReceiptDisplay,
   sanitizeExcelCell,
+  buildCategoryBreakdown,
   buildExpenseCategoryBreakdown,
   buildMonthlyCashFlowTrend,
+  isDateWithinRange,
+  formatIndianDisplayDate,
+  resolveReportDateRange,
 } from '../../lib/domain-logic';
 import { fetchAllPages } from '../../lib/supabase-pagination';
 import {
@@ -54,6 +58,8 @@ export const ReportsScreen: React.FC = () => {
     [discoveredFyInputs]
   );
   const [selectedFy, setSelectedFy] = useState(() => mergeFinancialYearOptions(7, [])[0].fyCode);
+  const [dateFrom, setDateFrom] = useState(() => mergeFinancialYearOptions(7, [])[0].startDate);
+  const [dateTo, setDateTo] = useState(() => mergeFinancialYearOptions(7, [])[0].endDate);
   const [reportType, setReportType] = useState<ReportType>(
     isMember ? 'member_statement' : 'transaction_register'
   );
@@ -82,6 +88,25 @@ export const ReportsScreen: React.FC = () => {
     () => fyOptions.find((f) => f.fyCode === selectedFy) || fyOptions[0],
     [fyOptions, selectedFy]
   );
+
+  const activeDateRange = useMemo(
+    () => resolveReportDateRange(currentFyInfo, dateFrom, dateTo),
+    [currentFyInfo, dateFrom, dateTo]
+  );
+
+  const handleFinancialYearChange = (nextFyCode: string) => {
+    setSelectedFy(nextFyCode);
+    const matched = fyOptions.find((f) => f.fyCode === nextFyCode);
+    if (matched) {
+      setDateFrom(matched.startDate);
+      setDateTo(matched.endDate);
+    }
+  };
+
+  const handleResetToFullFy = () => {
+    setDateFrom(currentFyInfo.startDate);
+    setDateTo(currentFyInfo.endDate);
+  };
 
   // 1. Load church master lookups & discover earliest/latest FY dates once per church
   useEffect(() => {
@@ -267,8 +292,8 @@ export const ReportsScreen: React.FC = () => {
             `)
             .eq('church_id', activeChurch.id)
             .is('deleted_at', null)
-            .gte('donation_date', currentFyInfo.startDate)
-            .lte('donation_date', currentFyInfo.endDate)
+            .gte('donation_date', activeDateRange.startDate)
+            .lte('donation_date', activeDateRange.endDate)
             .order('donation_date', { ascending: true })
             .order('id', { ascending: true })
             .range(from, to);
@@ -292,8 +317,8 @@ export const ReportsScreen: React.FC = () => {
               `)
               .eq('church_id', activeChurch.id)
               .is('deleted_at', null)
-              .gte('expense_date', currentFyInfo.startDate)
-              .lte('expense_date', currentFyInfo.endDate)
+              .gte('expense_date', activeDateRange.startDate)
+              .lte('expense_date', activeDateRange.endDate)
               .order('expense_date', { ascending: true })
               .order('id', { ascending: true })
               .range(from, to)
@@ -327,18 +352,16 @@ export const ReportsScreen: React.FC = () => {
     isMember,
     user,
     linkedMemberId,
-    currentFyInfo.startDate,
-    currentFyInfo.endDate,
+    activeDateRange.startDate,
+    activeDateRange.endDate,
   ]);
 
   const fyDonations = useMemo(
     () =>
-      donations.filter(
-        (d) =>
-          d.donation_date >= currentFyInfo.startDate &&
-          d.donation_date <= currentFyInfo.endDate
+      donations.filter((d) =>
+        isDateWithinRange(d.donation_date, activeDateRange.startDate, activeDateRange.endDate)
       ),
-    [donations, currentFyInfo.startDate, currentFyInfo.endDate]
+    [donations, activeDateRange.startDate, activeDateRange.endDate]
   );
 
   const filteredDonations = useMemo(
@@ -354,12 +377,10 @@ export const ReportsScreen: React.FC = () => {
 
   const fyExpenses = useMemo(
     () =>
-      expenses.filter(
-        (e) =>
-          e.expense_date >= currentFyInfo.startDate &&
-          e.expense_date <= currentFyInfo.endDate
+      expenses.filter((e) =>
+        isDateWithinRange(e.expense_date, activeDateRange.startDate, activeDateRange.endDate)
       ),
-    [expenses, currentFyInfo.startDate, currentFyInfo.endDate]
+    [expenses, activeDateRange.startDate, activeDateRange.endDate]
   );
 
   const filteredExpenses = useMemo(
@@ -370,6 +391,11 @@ export const ReportsScreen: React.FC = () => {
         return true;
       }),
     [fyExpenses, selectedExpenseCategoryId, selectedAccountId]
+  );
+
+  const donationCategorySummary = useMemo(
+    () => buildCategoryBreakdown(filteredDonations),
+    [filteredDonations]
   );
 
   const expenseCategorySummary = useMemo(
@@ -503,9 +529,28 @@ export const ReportsScreen: React.FC = () => {
           '100.0%',
           Number(totalExpenseAmount).toFixed(2),
         ];
-      } else if (reportType === 'income_vs_expense') {
+      } else if (reportType === 'category_donations') {
         columns = [
-          { header: 'Month', widthMm: 46, align: 'left' },
+          { header: 'Donation Category', widthMm: 92, align: 'left' },
+          { header: 'Receipts', widthMm: 28, align: 'right' },
+          { header: 'Share', widthMm: 28, align: 'right' },
+          { header: 'Total Amount (INR)', widthMm: 38, align: 'right' },
+        ];
+        rows = donationCategorySummary.map((c) => [
+          c.categoryName,
+          String(c.receiptCount),
+          `${c.percentage.toFixed(1)}%`,
+          Number(c.totalAmount).toFixed(2),
+        ]);
+        footerRow = [
+          'Total Donations',
+          String(filteredDonations.length),
+          '100.0%',
+          Number(totalDonationAmount).toFixed(2),
+        ];
+      } else if (reportType === 'income_vs_expense' || reportType === 'fy_summary') {
+        columns = [
+          { header: 'Month (Apr–Mar)', widthMm: 46, align: 'left' },
           { header: 'Receipts', widthMm: 22, align: 'right' },
           { header: 'Collections (INR)', widthMm: 34, align: 'right' },
           { header: 'Payments', widthMm: 22, align: 'right' },
@@ -521,7 +566,7 @@ export const ReportsScreen: React.FC = () => {
           Number(m.netAmount).toFixed(2),
         ]);
         footerRow = [
-          'FY Total',
+          'FY Total (Apr–Mar)',
           String(fyDonations.length),
           Number(totalFyCollections).toFixed(2),
           String(fyExpenses.length),
@@ -553,7 +598,7 @@ export const ReportsScreen: React.FC = () => {
       await exportFinancialReportPdf({
         churchName,
         reportTitle: getReportTitle(reportType),
-        periodLabel: `${currentFyInfo.label} (${currentFyInfo.startDate} to ${currentFyInfo.endDate})`,
+        periodLabel: `${currentFyInfo.label} (${formatIndianDisplayDate(activeDateRange.startDate)} to ${formatIndianDisplayDate(activeDateRange.endDate)})`,
         generatedAt: genDate,
         columns,
         rows,
@@ -606,9 +651,16 @@ export const ReportsScreen: React.FC = () => {
           'Share (%)': Number(c.percentage.toFixed(1)),
           'Total Amount (INR)': Number(c.totalAmount),
         }));
-      } else if (reportType === 'income_vs_expense') {
+      } else if (reportType === 'category_donations') {
+        exportRows = donationCategorySummary.map((c) => ({
+          'Donation Category': sanitizeExcelCell(c.categoryName),
+          'Receipts': Number(c.receiptCount),
+          'Share (%)': Number(c.percentage.toFixed(1)),
+          'Total Amount (INR)': Number(c.totalAmount),
+        }));
+      } else if (reportType === 'income_vs_expense' || reportType === 'fy_summary') {
         exportRows = incomeVsExpenseMonthly.map((m) => ({
-          'Month': sanitizeExcelCell(m.fullLabel),
+          'Month (Apr–Mar)': sanitizeExcelCell(m.fullLabel),
           'Valid Receipts': Number(m.donationCount),
           'Collections (INR)': Number(m.collectionsAmount),
           'Expense Payments': Number(m.expenseCount),
@@ -616,7 +668,7 @@ export const ReportsScreen: React.FC = () => {
           'Net Balance (INR)': Number(m.netAmount),
         }));
         exportRows.push({
-          'Month': sanitizeExcelCell(`FY ${currentFyInfo.fyCode} Total`),
+          'Month (Apr–Mar)': sanitizeExcelCell(`FY ${currentFyInfo.fyCode} Total (Apr–Mar)`),
           'Valid Receipts': Number(fyDonations.length),
           'Collections (INR)': Number(totalFyCollections),
           'Expense Payments': Number(fyExpenses.length),
@@ -747,18 +799,53 @@ export const ReportsScreen: React.FC = () => {
 
           {/* Financial Year Selector */}
           <div>
-            <label className="block text-slate-400 font-medium mb-1">Financial Year</label>
+            <label className="block text-slate-400 font-medium mb-1">
+              Financial Year (Apr–Mar)
+            </label>
             <select
               value={selectedFy}
-              onChange={(e) => setSelectedFy(e.target.value)}
+              onChange={(e) => handleFinancialYearChange(e.target.value)}
               className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-white font-mono focus:outline-none focus:border-sky-500"
             >
               {fyOptions.map((fy) => (
                 <option key={fy.fyCode} value={fy.fyCode}>
-                  {fy.label} ({fy.startDate} to {fy.endDate})
+                  {fy.label} ({formatIndianDisplayDate(fy.startDate)} – {formatIndianDisplayDate(fy.endDate)})
                 </option>
               ))}
             </select>
+          </div>
+
+          {/* From Date (Auto-synced to 1 April) */}
+          <div>
+            <label className="block text-slate-400 font-medium mb-1">From Date</label>
+            <input
+              type="date"
+              value={dateFrom}
+              onChange={(e) => setDateFrom(e.target.value)}
+              className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-white font-mono focus:outline-none focus:border-sky-500"
+            />
+          </div>
+
+          {/* To Date (Auto-synced to 31 March) */}
+          <div>
+            <div className="flex items-center justify-between mb-1">
+              <label className="block text-slate-400 font-medium">To Date</label>
+              {activeDateRange.isCustomRange && (
+                <button
+                  type="button"
+                  onClick={handleResetToFullFy}
+                  className="text-[10px] text-sky-400 hover:text-sky-300 font-medium cursor-pointer"
+                >
+                  Reset Full FY
+                </button>
+              )}
+            </div>
+            <input
+              type="date"
+              value={dateTo}
+              onChange={(e) => setDateTo(e.target.value)}
+              className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-white font-mono focus:outline-none focus:border-sky-500"
+            />
           </div>
 
           {/* Member Selector */}
@@ -854,7 +941,7 @@ export const ReportsScreen: React.FC = () => {
                 Members: <strong className="text-sky-400">{directoryMembers.length}</strong>
               </span>
             </>
-          ) : reportType === 'income_vs_expense' ? (
+          ) : reportType === 'income_vs_expense' || reportType === 'fy_summary' ? (
             <>
               <span className="text-slate-400 font-mono tabular-nums">
                 Collections: <strong className="text-emerald-400">{formatINR(totalFyCollections)}</strong>{' '}
@@ -874,7 +961,7 @@ export const ReportsScreen: React.FC = () => {
           ) : isExpenseMode ? (
             <>
               <span className="text-slate-400 font-mono tabular-nums">
-                Period: {currentFyInfo.label} &bull; Filtered Payments: {filteredExpenses.length}
+                Period: {currentFyInfo.label} ({formatIndianDisplayDate(activeDateRange.startDate)} – {formatIndianDisplayDate(activeDateRange.endDate)}) &bull; Filtered Payments: {filteredExpenses.length}
               </span>
               <span className="font-mono tabular-nums text-sm text-white">
                 Total Expenses: <strong className="text-amber-400">{formatINR(totalExpenseAmount)}</strong>
@@ -883,7 +970,7 @@ export const ReportsScreen: React.FC = () => {
           ) : (
             <>
               <span className="text-slate-400 font-mono tabular-nums">
-                Period: {currentFyInfo.label} &bull; Filtered Entries: {filteredDonations.length}
+                Period: {currentFyInfo.label} ({formatIndianDisplayDate(activeDateRange.startDate)} – {formatIndianDisplayDate(activeDateRange.endDate)}) &bull; Filtered Entries: {filteredDonations.length}
               </span>
               <span className="font-mono tabular-nums text-sm text-white">
                 Total Credits: <strong className="text-emerald-400">{formatINR(totalDonationAmount)}</strong>
@@ -900,7 +987,7 @@ export const ReportsScreen: React.FC = () => {
             {getReportTitle(reportType)} Preview
           </span>
           <span className="text-[11px] text-slate-400 font-mono tabular-nums">
-            {currentFyInfo.startDate} &rarr; {currentFyInfo.endDate}
+            {formatIndianDisplayDate(activeDateRange.startDate)} &rarr; {formatIndianDisplayDate(activeDateRange.endDate)}
           </span>
         </div>
 
@@ -1030,11 +1117,52 @@ export const ReportsScreen: React.FC = () => {
                 )}
               </tbody>
             </table>
-          ) : reportType === 'income_vs_expense' ? (
+          ) : reportType === 'category_donations' ? (
             <table className="w-full text-left text-xs border-collapse">
               <thead>
                 <tr className="border-b border-slate-800 bg-slate-950/30 text-slate-400 font-medium">
-                  <th className="py-2.5 px-4">Month</th>
+                  <th className="py-2.5 px-4">Donation Category</th>
+                  <th className="py-2.5 px-4 text-right">Receipts</th>
+                  <th className="py-2.5 px-4 text-right">Share</th>
+                  <th className="py-2.5 px-4 text-right">Total Amount (₹)</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-800/60 text-slate-300">
+                {isLoading ? (
+                  <tr>
+                    <td colSpan={4} className="py-8 text-center text-slate-500">
+                      Loading category summary...
+                    </td>
+                  </tr>
+                ) : donationCategorySummary.length === 0 ? (
+                  <tr>
+                    <td colSpan={4} className="py-8 text-center text-slate-500">
+                      No donations recorded for the selected period.
+                    </td>
+                  </tr>
+                ) : (
+                  donationCategorySummary.map((c) => (
+                    <tr key={c.categoryName} className="hover:bg-slate-800/40">
+                      <td className="py-2.5 px-4 font-medium text-white">{c.categoryName}</td>
+                      <td className="py-2.5 px-4 text-right font-mono tabular-nums text-slate-400">
+                        {c.receiptCount}
+                      </td>
+                      <td className="py-2.5 px-4 text-right font-mono tabular-nums text-slate-300">
+                        {c.percentage.toFixed(1)}%
+                      </td>
+                      <td className="py-2.5 px-4 text-right font-mono tabular-nums font-bold text-emerald-400">
+                        {formatINR(c.totalAmount)}
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          ) : reportType === 'income_vs_expense' || reportType === 'fy_summary' ? (
+            <table className="w-full text-left text-xs border-collapse">
+              <thead>
+                <tr className="border-b border-slate-800 bg-slate-950/30 text-slate-400 font-medium">
+                  <th className="py-2.5 px-4">Month (Apr–Mar)</th>
                   <th className="py-2.5 px-4 text-right">Receipts</th>
                   <th className="py-2.5 px-4 text-right">Collections (₹)</th>
                   <th className="py-2.5 px-4 text-right">Payments</th>
