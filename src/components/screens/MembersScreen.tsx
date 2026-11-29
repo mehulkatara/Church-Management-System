@@ -20,6 +20,7 @@ import {
   createMemberShareLink,
   revokeMemberShareLink,
 } from '../../lib/member-share-links';
+import { shortenMemberPortalUrl } from '../../lib/url-shortener';
 import { ReasonModal, Modal } from '../common/Modals';
 import { VillageCityInput } from '../common/VillageCityInput';
 import {
@@ -39,6 +40,8 @@ import {
   Check,
   ExternalLink,
   RefreshCw,
+  Loader2,
+  AlertTriangle,
 } from 'lucide-react';
 
 export const MembersScreen: React.FC = () => {
@@ -69,7 +72,10 @@ export const MembersScreen: React.FC = () => {
   const [generatedPortalUrl, setGeneratedPortalUrl] = useState<string | null>(null);
   const [isShareLoading, setIsShareLoading] = useState(false);
   const [isShareBusy, setIsShareBusy] = useState(false);
+  const [isShorteningShareUrl, setIsShorteningShareUrl] = useState(false);
   const [shareError, setShareError] = useState<string | null>(null);
+  const [shareWarning, setShareWarning] = useState<string | null>(null);
+  const [shareUrlShortened, setShareUrlShortened] = useState(false);
   const [copiedShareUrl, setCopiedShareUrl] = useState(false);
 
   // Form Fields
@@ -380,6 +386,9 @@ export const MembersScreen: React.FC = () => {
     setLatestShareLink(null);
     setGeneratedPortalUrl(null);
     setShareError(null);
+    setShareWarning(null);
+    setShareUrlShortened(false);
+    setIsShorteningShareUrl(false);
     setCopiedShareUrl(false);
     setIsShareLoading(true);
 
@@ -397,6 +406,9 @@ export const MembersScreen: React.FC = () => {
     if (!activeChurch || !shareTargetMember) return;
     setIsShareBusy(true);
     setShareError(null);
+    setShareWarning(null);
+    setShareUrlShortened(false);
+    setGeneratedPortalUrl(null);
     setCopiedShareUrl(false);
 
     try {
@@ -413,10 +425,23 @@ export const MembersScreen: React.FC = () => {
       });
       setLatestShareLink(link);
       const origin = typeof window !== 'undefined' ? window.location.origin : '';
-      setGeneratedPortalUrl(buildMemberPortalUrl(origin, rawToken));
+      const fullPortalUrl = buildMemberPortalUrl(origin, rawToken);
+
+      setIsShorteningShareUrl(true);
+      const shortenRes = await shortenMemberPortalUrl({
+        churchId: activeChurch.id,
+        targetUrl: fullPortalUrl,
+      });
+
+      setGeneratedPortalUrl(shortenRes.shortUrl);
+      setShareUrlShortened(shortenRes.shortened);
+      if (shortenRes.fallbackUsed && shortenRes.warning) {
+        setShareWarning(shortenRes.warning);
+      }
     } catch (err: unknown) {
       setShareError(err instanceof Error ? err.message : 'Could not create single-use link.');
     } finally {
+      setIsShorteningShareUrl(false);
       setIsShareBusy(false);
     }
   };
@@ -425,6 +450,8 @@ export const MembersScreen: React.FC = () => {
     if (!activeChurch || !latestShareLink) return;
     setIsShareBusy(true);
     setShareError(null);
+    setShareWarning(null);
+    setShareUrlShortened(false);
 
     try {
       const updated = await revokeMemberShareLink(activeChurch.id, latestShareLink.id);
@@ -1020,6 +1047,9 @@ export const MembersScreen: React.FC = () => {
             setShareTargetMember(null);
             setGeneratedPortalUrl(null);
             setShareError(null);
+            setShareWarning(null);
+            setShareUrlShortened(false);
+            setIsShorteningShareUrl(false);
           }}
           title={`Single-Use Portal Link: ${shareTargetMember.full_name}`}
           maxWidth="md"
@@ -1082,10 +1112,26 @@ export const MembersScreen: React.FC = () => {
                   )}
                 </div>
 
-                {generatedPortalUrl && (
+                {isShorteningShareUrl && (
+                  <div className="bg-slate-950 border border-sky-500/30 rounded-xl p-3.5 flex items-center gap-2.5 text-sky-300">
+                    <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+                    <span>Shortening link via UrlVanish...</span>
+                  </div>
+                )}
+
+                {!isShorteningShareUrl && generatedPortalUrl && (
                   <div className="bg-slate-950 border border-sky-500/30 rounded-xl p-3.5 space-y-3">
+                    {shareWarning && (
+                      <div className="p-2.5 bg-amber-500/10 border border-amber-500/30 text-amber-300 rounded-lg text-[11px] flex items-start gap-2 leading-relaxed">
+                        <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                        <span>{shareWarning}</span>
+                      </div>
+                    )}
+
                     <div className="text-sky-300 font-medium">
-                      New single-use link ready (copy and send privately to member):
+                      {shareUrlShortened
+                        ? 'Shortened single-use link ready (copy or share via WhatsApp):'
+                        : 'New single-use link ready (copy and send privately to member):'}
                     </div>
                     <input
                       type="text"
@@ -1152,6 +1198,9 @@ export const MembersScreen: React.FC = () => {
                         setShareTargetMember(null);
                         setGeneratedPortalUrl(null);
                         setShareError(null);
+                        setShareWarning(null);
+                        setShareUrlShortened(false);
+                        setIsShorteningShareUrl(false);
                       }}
                       className="px-3.5 py-2 bg-slate-800 hover:bg-slate-700 text-white rounded-xl transition-colors cursor-pointer"
                     >

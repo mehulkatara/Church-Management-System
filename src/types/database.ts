@@ -300,6 +300,14 @@ export interface AndroidSmsGatewayStatus {
   updated_at: string | null;
 }
 
+export interface ChurchUrlShortenerStatus {
+  configured: boolean;
+  enabled: boolean;
+  provider: 'urlvanish';
+  has_api_key: boolean;
+  updated_at: string | null;
+}
+
 export interface ReportExport {
   id: string;
   church_id: string;

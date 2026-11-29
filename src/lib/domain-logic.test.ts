@@ -1490,5 +1490,75 @@ test('filterMembersForMapping searches across name, member ID, village, and phon
   );
 });
 
+import {
+  validateMemberPortalTargetUrl,
+  validateUrlVanishApiKey,
+  validateSafeShortenedUrl,
+  parseUrlVanishResponse,
+} from './domain-logic';
+
+test('UrlVanish member portal URL and API key validators enforce safe schemes and inputs', () => {
+  const validTarget = validateMemberPortalTargetUrl(
+    'https://grace-bethel.example.com/member-portal?token=abc123def456'
+  );
+  assert.equal(validTarget.valid, true);
+
+  assert.equal(validateMemberPortalTargetUrl('').valid, false);
+  assert.equal(
+    validateMemberPortalTargetUrl('https://grace-bethel.example.com/donations?token=abc').valid,
+    false
+  );
+  assert.equal(
+    validateMemberPortalTargetUrl('https://grace-bethel.example.com/member-portal').valid,
+    false
+  );
+  assert.equal(
+    validateMemberPortalTargetUrl('javascript:alert(1)').valid,
+    false
+  );
+  assert.equal(
+    validateMemberPortalTargetUrl('https://user:pass@grace-bethel.example.com/member-portal?token=abc').valid,
+    false
+  );
+
+  assert.equal(validateUrlVanishApiKey('').valid, true);
+  assert.equal(validateUrlVanishApiKey('uv_live_987654321').valid, true);
+  assert.equal(validateUrlVanishApiKey('ab').valid, false);
+  assert.equal(validateUrlVanishApiKey('uv key with spaces').valid, false);
+});
+
+test('UrlVanish response parser extracts safe HTTPS short links and rejects unsafe payloads', () => {
+  const jsonOk = parseUrlVanishResponse(
+    JSON.stringify({
+      shorturl: 'https://urlvanish.com/aB3x9',
+      alias: 'aB3x9',
+      originalUrl: 'https://example.com/member-portal?token=123',
+    })
+  );
+  assert.equal(jsonOk.ok, true);
+  assert.equal(jsonOk.shortUrl, 'https://urlvanish.com/aB3x9');
+  assert.equal(jsonOk.alias, 'aB3x9');
+
+  const simpleOk = parseUrlVanishResponse('https://urlvanish.com/qW91z');
+  assert.equal(simpleOk.ok, true);
+  assert.equal(simpleOk.shortUrl, 'https://urlvanish.com/qW91z');
+
+  const apiErr = parseUrlVanishResponse(JSON.stringify({ error: 'Rate limit exceeded' }));
+  assert.equal(apiErr.ok, false);
+  assert.equal(apiErr.error, 'Rate limit exceeded');
+
+  // Blocks unsafe schemes and private targets
+  assert.equal(validateSafeShortenedUrl('http://urlvanish.com/abc'), null);
+  assert.equal(validateSafeShortenedUrl('javascript:alert(1)'), null);
+  assert.equal(validateSafeShortenedUrl('https://localhost/abc'), null);
+  assert.equal(validateSafeShortenedUrl('https://192.168.1.1/abc'), null);
+
+  const unsafeJson = parseUrlVanishResponse(
+    JSON.stringify({ shorturl: 'javascript:alert(1)' })
+  );
+  assert.equal(unsafeJson.ok, false);
+});
+
+
 
 

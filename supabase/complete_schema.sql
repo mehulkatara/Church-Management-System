@@ -417,6 +417,16 @@ CREATE TABLE IF NOT EXISTS public.church_sms_gateways (
     updated_by UUID REFERENCES auth.users(id)
 );
 
+-- 20B. CHURCH URL SHORTENERS (Private UrlVanish API key configuration; no direct client RLS SELECT)
+CREATE TABLE IF NOT EXISTS public.church_url_shorteners (
+    church_id UUID PRIMARY KEY REFERENCES public.churches(id) ON DELETE CASCADE,
+    enabled BOOLEAN NOT NULL DEFAULT true,
+    provider TEXT NOT NULL DEFAULT 'urlvanish' CHECK (provider IN ('urlvanish')),
+    api_key TEXT,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT timezone('utc'::text, now()),
+    updated_by UUID REFERENCES auth.users(id)
+);
+
 -- 21. EXPENSE CATEGORIES (Per-church outgoing expense classifications)
 CREATE TABLE IF NOT EXISTS public.expense_categories (
     id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
@@ -819,6 +829,7 @@ ALTER TABLE public.notification_attempts ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.report_exports ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.member_share_links ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.church_sms_gateways ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.church_url_shorteners ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.expense_categories ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.expenses ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.expense_revisions ENABLE ROW LEVEL SECURITY;
@@ -4537,6 +4548,187 @@ $$;
 
 REVOKE ALL ON FUNCTION public.get_church_village_options(UUID) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.get_church_village_options(UUID) TO authenticated;
+
+-- 28. URLVANISH MEMBER LINK SHORTENER STATUS & CONFIGURATION RPCS (Platform Admin & Church Admin only)
+CREATE OR REPLACE FUNCTION public.get_church_url_shortener_status(
+    p_church_id UUID
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+    v_actor_id UUID := auth.uid();
+    v_role TEXT;
+    v_row RECORD;
+BEGIN
+    IF v_actor_id IS NULL THEN
+        RAISE EXCEPTION 'Authentication required.';
+    END IF;
+
+    IF NOT public.is_platform_admin(v_actor_id) THEN
+        v_role := public.get_auth_church_role(p_church_id, v_actor_id);
+        IF v_role IS NULL OR v_role <> 'admin' THEN
+            RAISE EXCEPTION 'Only Church Admins and Platform Admins can view URL shortener settings.';
+        END IF;
+    END IF;
+
+    SELECT
+        church_id,
+        enabled,
+        provider,
+        (length(trim(COALESCE(api_key, ''))) > 0) AS has_api_key,
+        updated_at
+    INTO v_row
+    FROM public.church_url_shorteners
+    WHERE church_id = p_church_id;
+
+    IF v_row.church_id IS NULL THEN
+        RETURN jsonb_build_object(
+            'configured', false,
+            'enabled', true,
+            'provider', 'urlvanish',
+            'has_api_key', false,
+            'updated_at', NULL
+        );
+    END IF;
+
+    RETURN jsonb_build_object(
+        'configured', true,
+        'enabled', v_row.enabled,
+        'provider', v_row.provider,
+        'has_api_key', v_row.has_api_key,
+        'updated_at', v_row.updated_at
+    );
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.get_church_url_shortener_status(UUID) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.get_church_url_shortener_status(UUID) TO authenticated;
+
+CREATE OR REPLACE FUNCTION public.upsert_church_url_shortener(
+    p_church_id UUID,
+    p_enabled BOOLEAN DEFAULT true,
+    p_api_key TEXT DEFAULT '',
+    p_clear_api_key BOOLEAN DEFAULT false
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+    v_actor_id UUID := auth.uid();
+    v_role TEXT;
+    v_enabled BOOLEAN := COALESCE(p_enabled, true);
+    v_clean_key TEXT := trim(COALESCE(p_api_key, ''));
+    v_existing_key TEXT;
+    v_final_key TEXT;
+    v_has_key BOOLEAN;
+    v_now TIMESTAMPTZ := timezone('utc'::text, now());
+BEGIN
+    IF v_actor_id IS NULL THEN
+        RAISE EXCEPTION 'Authentication required.';
+    END IF;
+
+    IF NOT public.is_platform_admin(v_actor_id) THEN
+        v_role := public.get_auth_church_role(p_church_id, v_actor_id);
+        IF v_role IS NULL OR v_role <> 'admin' THEN
+            RAISE EXCEPTION 'Only Church Admins and Platform Admins can configure UrlVanish API settings.';
+        END IF;
+    END IF;
+
+    IF NOT EXISTS (SELECT 1 FROM public.churches WHERE id = p_church_id) THEN
+        RAISE EXCEPTION 'Church not found.';
+    END IF;
+
+    IF NOT COALESCE(p_clear_api_key, false) AND v_clean_key <> '' THEN
+        IF v_clean_key ~ '[[:space:]]' THEN
+            RAISE EXCEPTION 'UrlVanish API key must not contain spaces or line breaks.';
+        END IF;
+        IF length(v_clean_key) < 4 OR length(v_clean_key) > 512 THEN
+            RAISE EXCEPTION 'UrlVanish API key must be between 4 and 512 characters.';
+        END IF;
+    END IF;
+
+    SELECT api_key INTO v_existing_key
+    FROM public.church_url_shorteners
+    WHERE church_id = p_church_id;
+
+    IF COALESCE(p_clear_api_key, false) THEN
+        v_final_key := NULL;
+    ELSIF v_clean_key <> '' THEN
+        v_final_key := v_clean_key;
+    ELSE
+        v_final_key := NULLIF(trim(COALESCE(v_existing_key, '')), '');
+    END IF;
+
+    v_has_key := (v_final_key IS NOT NULL AND length(trim(v_final_key)) > 0);
+
+    INSERT INTO public.church_url_shorteners (
+        church_id,
+        enabled,
+        provider,
+        api_key,
+        updated_at,
+        updated_by
+    ) VALUES (
+        p_church_id,
+        v_enabled,
+        'urlvanish',
+        v_final_key,
+        v_now,
+        v_actor_id
+    )
+    ON CONFLICT (church_id) DO UPDATE SET
+        enabled = EXCLUDED.enabled,
+        provider = EXCLUDED.provider,
+        api_key = EXCLUDED.api_key,
+        updated_at = EXCLUDED.updated_at,
+        updated_by = EXCLUDED.updated_by;
+
+    INSERT INTO public.audit_logs (
+        church_id,
+        actor_user_id,
+        action,
+        entity_type,
+        entity_id,
+        change_summary,
+        new_state,
+        reason
+    ) VALUES (
+        p_church_id,
+        v_actor_id,
+        'church.url_shortener_updated',
+        'church_url_shortener',
+        p_church_id::text,
+        CASE
+            WHEN COALESCE(p_clear_api_key, false) THEN 'Cleared UrlVanish API key (reverted to free tier)'
+            WHEN v_has_key AND v_enabled THEN 'Updated UrlVanish settings (API key active)'
+            WHEN v_has_key AND NOT v_enabled THEN 'Paused saved UrlVanish API key (free tier active)'
+            ELSE 'Updated UrlVanish settings (free tier active)'
+        END,
+        jsonb_build_object(
+            'provider', 'urlvanish',
+            'enabled', v_enabled,
+            'has_api_key', v_has_key
+        ),
+        'Church UrlVanish URL shortener settings updated'
+    );
+
+    RETURN jsonb_build_object(
+        'configured', true,
+        'enabled', v_enabled,
+        'provider', 'urlvanish',
+        'has_api_key', v_has_key,
+        'updated_at', v_now
+    );
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.upsert_church_url_shortener(UUID, BOOLEAN, TEXT, BOOLEAN) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.upsert_church_url_shortener(UUID, BOOLEAN, TEXT, BOOLEAN) TO authenticated;
 
 -- ==============================================================================
 -- SECTION 7: BACKFILL PROFILES FOR EXISTING AUTH USERS (IF ANY REMAIN)

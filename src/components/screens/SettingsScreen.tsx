@@ -11,6 +11,7 @@ import {
   DEFAULT_ANDROID_SMS_GATEWAY_URL,
   validateAndroidSmsGatewayUrl,
   formatPhoneForSmsGateway,
+  validateUrlVanishApiKey,
 } from '../../lib/domain-logic';
 import {
   getPreviewChurches,
@@ -22,7 +23,14 @@ import {
   upsertChurchSmsGateway,
   sendTestSms,
 } from '../../lib/sms-gateway';
-import type { AndroidSmsGatewayStatus } from '../../types/database';
+import {
+  getChurchUrlShortenerStatus,
+  upsertChurchUrlShortener,
+} from '../../lib/url-shortener';
+import type {
+  AndroidSmsGatewayStatus,
+  ChurchUrlShortenerStatus,
+} from '../../types/database';
 import {
   Settings,
   Receipt,
@@ -37,6 +45,8 @@ import {
   Send,
   Loader2,
   Server,
+  KeyRound,
+  Trash2,
 } from 'lucide-react';
 
 export const SettingsScreen: React.FC = () => {
@@ -70,6 +80,16 @@ export const SettingsScreen: React.FC = () => {
   const [isSendingTest, setIsSendingTest] = useState(false);
   const [testResult, setTestResult] = useState<{ ok: boolean; text: string } | null>(null);
 
+  // UrlVanish Member Link Shortener State (Platform Admin & Church Admin only)
+  const [urlShortenerStatus, setUrlShortenerStatus] =
+    useState<ChurchUrlShortenerStatus | null>(null);
+  const [isLoadingUrlShortener, setIsLoadingUrlShortener] = useState(false);
+  const [urlShortenerEnabled, setUrlShortenerEnabled] = useState(true);
+  const [urlShortenerApiKey, setUrlShortenerApiKey] = useState('');
+  const [isSavingUrlShortener, setIsSavingUrlShortener] = useState(false);
+  const [urlShortenerSuccess, setUrlShortenerSuccess] = useState<string | null>(null);
+  const [urlShortenerError, setUrlShortenerError] = useState<string | null>(null);
+
   useEffect(() => {
     setSlugInput(activeChurch?.slug || '');
     setSlugSuccess(null);
@@ -78,6 +98,7 @@ export const SettingsScreen: React.FC = () => {
 
   const canEditChurchSettings =
     isPlatformAdmin || activeRole === 'admin' || activeRole === 'accountant';
+  const canConfigureUrlShortener = isPlatformAdmin || activeRole === 'admin';
   const canViewSmsStatus =
     canEditChurchSettings || activeRole === 'collector';
 
@@ -115,6 +136,34 @@ export const SettingsScreen: React.FC = () => {
       cancelled = true;
     };
   }, [activeChurch?.id, canViewSmsStatus]);
+
+  useEffect(() => {
+    if (!activeChurch?.id || !canConfigureUrlShortener) {
+      setUrlShortenerStatus(null);
+      return;
+    }
+
+    let cancelled = false;
+    const loadUrlShortener = async () => {
+      setIsLoadingUrlShortener(true);
+      setUrlShortenerSuccess(null);
+      setUrlShortenerError(null);
+      setUrlShortenerApiKey('');
+      try {
+        const status = await getChurchUrlShortenerStatus(activeChurch.id);
+        if (cancelled) return;
+        setUrlShortenerStatus(status);
+        setUrlShortenerEnabled(status.configured ? status.enabled : true);
+      } finally {
+        if (!cancelled) setIsLoadingUrlShortener(false);
+      }
+    };
+
+    void loadUrlShortener();
+    return () => {
+      cancelled = true;
+    };
+  }, [activeChurch?.id, canConfigureUrlShortener]);
 
   const canEditSlug = canEditChurchSettings;
   const origin = typeof window !== 'undefined' ? window.location.origin : '';
@@ -276,6 +325,80 @@ export const SettingsScreen: React.FC = () => {
       });
     } finally {
       setIsSendingTest(false);
+    }
+  };
+
+  const handleSaveUrlShortener = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activeChurch || !canConfigureUrlShortener) return;
+
+    setUrlShortenerSuccess(null);
+    setUrlShortenerError(null);
+
+    const keyValidation = validateUrlVanishApiKey(urlShortenerApiKey);
+    if (!keyValidation.valid) {
+      setUrlShortenerError(keyValidation.error || 'Please enter a valid UrlVanish API key.');
+      return;
+    }
+
+    setIsSavingUrlShortener(true);
+    try {
+      const updated = await upsertChurchUrlShortener({
+        churchId: activeChurch.id,
+        enabled: urlShortenerEnabled,
+        apiKey: keyValidation.normalized,
+        clearApiKey: false,
+      });
+      setUrlShortenerStatus(updated);
+      setUrlShortenerEnabled(updated.enabled);
+      setUrlShortenerApiKey('');
+      if (updated.has_api_key && updated.enabled) {
+        setUrlShortenerSuccess(
+          'UrlVanish API key saved and active for member portal link shortening.'
+        );
+      } else if (updated.has_api_key && !updated.enabled) {
+        setUrlShortenerSuccess(
+          'Saved UrlVanish API key is paused; member links will use the UrlVanish free tier.'
+        );
+      } else {
+        setUrlShortenerSuccess(
+          'UrlVanish settings saved. No API key configured — using the free tier automatically.'
+        );
+      }
+    } catch (err: unknown) {
+      setUrlShortenerError(
+        err instanceof Error ? err.message : 'Failed to save UrlVanish configuration.'
+      );
+    } finally {
+      setIsSavingUrlShortener(false);
+    }
+  };
+
+  const handleClearUrlShortenerKey = async () => {
+    if (!activeChurch || !canConfigureUrlShortener || !urlShortenerStatus?.has_api_key) return;
+
+    setUrlShortenerSuccess(null);
+    setUrlShortenerError(null);
+    setIsSavingUrlShortener(true);
+    try {
+      const updated = await upsertChurchUrlShortener({
+        churchId: activeChurch.id,
+        enabled: true,
+        apiKey: '',
+        clearApiKey: true,
+      });
+      setUrlShortenerStatus(updated);
+      setUrlShortenerEnabled(updated.enabled);
+      setUrlShortenerApiKey('');
+      setUrlShortenerSuccess(
+        'Saved UrlVanish API key cleared. Member links will continue shortening on the free tier.'
+      );
+    } catch (err: unknown) {
+      setUrlShortenerError(
+        err instanceof Error ? err.message : 'Failed to clear UrlVanish API key.'
+      );
+    } finally {
+      setIsSavingUrlShortener(false);
     }
   };
 
@@ -663,6 +786,158 @@ export const SettingsScreen: React.FC = () => {
                   )}
                 </div>
               )}
+            </div>
+          )}
+        </div>
+
+        {/* Member Link Shortener (UrlVanish) Configuration */}
+        <div className="pt-4 border-t border-slate-800 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-white font-semibold">
+              <KeyRound className="w-4 h-4 text-sky-400" />
+              <span>Member Link Shortener (UrlVanish)</span>
+            </div>
+            {canConfigureUrlShortener && (
+              <span
+                className={`text-[11px] font-mono font-medium ${
+                  urlShortenerStatus?.has_api_key && urlShortenerStatus.enabled
+                    ? 'text-emerald-400'
+                    : urlShortenerStatus?.has_api_key
+                    ? 'text-amber-300'
+                    : 'text-sky-300'
+                }`}
+              >
+                {isLoadingUrlShortener
+                  ? 'Checking configuration...'
+                  : urlShortenerStatus?.has_api_key && urlShortenerStatus.enabled
+                  ? 'API Key Active · 1,000 req/hr'
+                  : urlShortenerStatus?.has_api_key
+                  ? 'Key Paused · Free Tier Active'
+                  : 'Using Free Tier · 100 req/hr'}
+              </span>
+            )}
+          </div>
+
+          <p className="text-slate-400 text-[11px] leading-relaxed">
+            Automatically shortens long single-use Member Portal links via{' '}
+            <strong className="text-slate-200">UrlVanish</strong> before copying or sharing on
+            WhatsApp. Works out of the box on the free tier (up to 100 links/hr), or add a
+            church API key for up to 1,000 links/hr. API keys remain hidden on the server.
+          </p>
+
+          {!canConfigureUrlShortener ? (
+            <div className="p-3 bg-slate-950 rounded-xl border border-slate-800 text-[11px] text-slate-400">
+              Only Church Admins and Platform Admins can configure or manage the UrlVanish API key.
+              Member portal links still shorten automatically when generated.
+            </div>
+          ) : (
+            <div className="space-y-4">
+              {urlShortenerSuccess && (
+                <div className="p-3 bg-emerald-500/10 border border-emerald-500/20 text-emerald-300 rounded-xl text-xs flex items-center gap-2">
+                  <CheckCircle2 className="w-4 h-4 shrink-0" />
+                  <span>{urlShortenerSuccess}</span>
+                </div>
+              )}
+
+              {urlShortenerError && (
+                <div className="p-3 bg-red-500/10 border border-red-500/20 text-red-300 rounded-xl text-xs flex items-center gap-2">
+                  <AlertCircle className="w-4 h-4 shrink-0" />
+                  <span>{urlShortenerError}</span>
+                </div>
+              )}
+
+              <form
+                onSubmit={handleSaveUrlShortener}
+                className="space-y-3.5 bg-slate-950 p-4 rounded-2xl border border-slate-800"
+              >
+                <label className="flex items-center justify-between gap-3 cursor-pointer pb-2 border-b border-slate-800/80">
+                  <div>
+                    <span className="block text-xs font-semibold text-white">
+                      Use Saved UrlVanish API Key
+                    </span>
+                    <span className="text-[11px] text-slate-400">
+                      Sends authenticated requests when a key is saved; falls back to free tier
+                      automatically if unchecked or blank.
+                    </span>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={urlShortenerEnabled}
+                    onChange={(e) => setUrlShortenerEnabled(e.target.checked)}
+                    className="w-4 h-4 accent-sky-500 rounded cursor-pointer"
+                  />
+                </label>
+
+                <div>
+                  <label
+                    htmlFor="urlvanish-api-key"
+                    className="block text-[11px] font-medium text-slate-300 mb-1"
+                  >
+                    UrlVanish API Key{' '}
+                    {urlShortenerStatus?.has_api_key ? (
+                      <span className="text-emerald-400 font-normal">(Saved on server)</span>
+                    ) : (
+                      <span className="text-slate-400 font-normal">(Optional)</span>
+                    )}
+                  </label>
+                  <input
+                    id="urlvanish-api-key"
+                    type="password"
+                    autoComplete="new-password"
+                    value={urlShortenerApiKey}
+                    onChange={(e) => {
+                      setUrlShortenerApiKey(e.target.value);
+                      if (urlShortenerError) setUrlShortenerError(null);
+                      if (urlShortenerSuccess) setUrlShortenerSuccess(null);
+                    }}
+                    placeholder={
+                      urlShortenerStatus?.has_api_key
+                        ? 'Leave blank to keep saved API key, or paste a new key'
+                        : 'Paste API key from urlvanish.com (leave empty for free tier)'
+                    }
+                    className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white font-mono focus:outline-none focus:border-sky-500"
+                  />
+                </div>
+
+                <div className="pt-2 flex flex-wrap items-center justify-between gap-3">
+                  <span className="text-[11px] text-slate-500 font-mono">
+                    {urlShortenerStatus?.updated_at
+                      ? `Updated ${new Date(urlShortenerStatus.updated_at).toLocaleDateString('en-IN', {
+                          day: '2-digit',
+                          month: 'short',
+                          year: 'numeric',
+                        })}`
+                      : 'GET urlvanish.com/api/shorten · Bearer Auth'}
+                  </span>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    {urlShortenerStatus?.has_api_key && (
+                      <button
+                        type="button"
+                        onClick={handleClearUrlShortenerKey}
+                        disabled={isSavingUrlShortener}
+                        className="bg-slate-900 hover:bg-red-500/10 border border-slate-700 hover:border-red-500/30 disabled:opacity-60 text-slate-300 hover:text-red-300 font-medium px-3 py-2 rounded-xl flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        <span>Clear Saved Key</span>
+                      </button>
+                    )}
+
+                    <button
+                      type="submit"
+                      disabled={isSavingUrlShortener}
+                      className="bg-sky-600 hover:bg-sky-500 disabled:opacity-60 text-white font-semibold px-4 py-2 rounded-xl flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                    >
+                      {isSavingUrlShortener ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <Save className="w-3.5 h-3.5" />
+                      )}
+                      <span>{isSavingUrlShortener ? 'Saving...' : 'Save UrlVanish Settings'}</span>
+                    </button>
+                  </div>
+                </div>
+              </form>
             </div>
           )}
         </div>

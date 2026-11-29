@@ -2940,6 +2940,179 @@ export function buildMonthlyCashFlowComparison(
   });
 }
 
+export const URLVANISH_API_BASE_URL = 'https://urlvanish.com/api/shorten';
+
+/**
+ * Validates that a candidate target URL is a well-formed HTTP/HTTPS member portal link
+ * with a non-empty access token and no embedded credentials.
+ */
+export function validateMemberPortalTargetUrl(rawUrl: string | null | undefined): {
+  valid: boolean;
+  normalized: string;
+  error?: string;
+} {
+  const trimmed = (rawUrl || '').trim();
+  if (!trimmed) {
+    return { valid: false, normalized: '', error: 'Portal link URL is required.' };
+  }
+  if (trimmed.length > 2048) {
+    return { valid: false, normalized: trimmed, error: 'Portal link URL exceeds maximum allowed length.' };
+  }
+
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return { valid: false, normalized: trimmed, error: 'Invalid portal link URL format.' };
+  }
+
+  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+    return { valid: false, normalized: trimmed, error: 'Portal link URL must use HTTP or HTTPS.' };
+  }
+
+  if (parsed.username || parsed.password) {
+    return { valid: false, normalized: trimmed, error: 'Portal link URL must not embed credentials.' };
+  }
+
+  if (!parsed.pathname.includes('/member-portal')) {
+    return {
+      valid: false,
+      normalized: trimmed,
+      error: 'Only Church Member Portal links can be shortened through this service.',
+    };
+  }
+
+  const token = (parsed.searchParams.get('token') || '').trim();
+  if (!token) {
+    return { valid: false, normalized: trimmed, error: 'Portal link is missing its single-use token.' };
+  }
+
+  return { valid: true, normalized: parsed.toString() };
+}
+
+/**
+ * Validates an optional UrlVanish API key (whitespace-free token up to 512 chars).
+ */
+export function validateUrlVanishApiKey(rawKey: string | null | undefined): {
+  valid: boolean;
+  normalized: string;
+  error?: string;
+} {
+  const normalized = (rawKey || '').trim();
+  if (!normalized) {
+    return { valid: true, normalized: '' };
+  }
+  if (/\s/.test(normalized)) {
+    return {
+      valid: false,
+      normalized,
+      error: 'UrlVanish API key must not contain spaces or line breaks.',
+    };
+  }
+  if (normalized.length < 4 || normalized.length > 512) {
+    return {
+      valid: false,
+      normalized,
+      error: 'UrlVanish API key must be between 4 and 512 characters.',
+    };
+  }
+  return { valid: true, normalized };
+}
+
+/**
+ * Validates that a shortened URL returned by UrlVanish is a safe HTTPS URL
+ * with no embedded credentials or private/loopback target hosts.
+ */
+export function validateSafeShortenedUrl(rawUrl: string | null | undefined): string | null {
+  const trimmed = (rawUrl || '').trim();
+  if (!trimmed || trimmed.length > 512) return null;
+
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return null;
+  }
+
+  if (parsed.protocol !== 'https:') return null;
+  if (parsed.username || parsed.password) return null;
+
+  const host = parsed.hostname.toLowerCase();
+  if (
+    !host ||
+    host === 'localhost' ||
+    host.endsWith('.localhost') ||
+    host === '0.0.0.0' ||
+    host.includes(':') ||
+    host.endsWith('.local') ||
+    host.endsWith('.internal') ||
+    /^127\./.test(host) ||
+    /^10\./.test(host) ||
+    /^192\.168\./.test(host) ||
+    /^169\.254\./.test(host) ||
+    /^172\.(1[6-9]|2[0-9]|3[0-1])\./.test(host)
+  ) {
+    return null;
+  }
+
+  return parsed.toString();
+}
+
+/**
+ * Parses a JSON or plain-text response from UrlVanish (`/api/shorten`)
+ * and validates the resulting shortened HTTPS URL.
+ */
+export function parseUrlVanishResponse(rawText: string): {
+  ok: boolean;
+  shortUrl?: string;
+  alias?: string;
+  error?: string;
+} {
+  const trimmed = (rawText || '').trim();
+  if (!trimmed) {
+    return { ok: false, error: 'UrlVanish returned an empty response.' };
+  }
+
+  if (trimmed.startsWith('{')) {
+    try {
+      const parsed = JSON.parse(trimmed) as Record<string, unknown>;
+      const rawError =
+        (typeof parsed.error === 'string' && parsed.error.trim()) ||
+        (typeof parsed.message === 'string' && parsed.message.trim()) ||
+        '';
+
+      const candidateRaw =
+        (typeof parsed.shorturl === 'string' && parsed.shorturl) ||
+        (typeof parsed.shortUrl === 'string' && parsed.shortUrl) ||
+        (typeof parsed.short_url === 'string' && parsed.short_url) ||
+        (typeof parsed.url === 'string' && parsed.url) ||
+        (typeof parsed.link === 'string' && parsed.link) ||
+        '';
+
+      const safeUrl = validateSafeShortenedUrl(candidateRaw);
+      if (safeUrl) {
+        const alias = typeof parsed.alias === 'string' ? parsed.alias.trim() : undefined;
+        return { ok: true, shortUrl: safeUrl, alias };
+      }
+
+      return {
+        ok: false,
+        error: rawError || 'UrlVanish did not return a valid shortened HTTPS URL.',
+      };
+    } catch {
+      return { ok: false, error: 'UrlVanish returned malformed JSON.' };
+    }
+  }
+
+  const safeSimpleUrl = validateSafeShortenedUrl(trimmed);
+  if (safeSimpleUrl) {
+    return { ok: true, shortUrl: safeSimpleUrl };
+  }
+
+  return { ok: false, error: 'UrlVanish returned an unexpected non-URL response.' };
+}
+
+
 
 
 
