@@ -91,7 +91,10 @@ const EMPTY_CHOICES: Record<ReviewFieldKey, MergeChoice | null> = {
 };
 
 export const AccessApprovalsScreen: React.FC = () => {
-  const { activeChurch, refreshUserData } = useAuth();
+  const { activeChurch, activeRole, isPlatformAdmin, refreshUserData, refreshPendingApprovals } =
+    useAuth();
+  const canReviewApprovals =
+    isPlatformAdmin || activeRole === 'admin' || activeRole === 'accountant';
 
   const [requests, setRequests] = useState<AccessRequest[]>([]);
   const [members, setMembers] = useState<Member[]>([]);
@@ -239,6 +242,7 @@ export const AccessApprovalsScreen: React.FC = () => {
 
       setRequests((reqData as AccessRequest[]) || []);
       setMembers(allMembers || []);
+      await refreshPendingApprovals();
     } catch (err) {
       console.error('Error fetching access requests:', err);
     } finally {
@@ -247,8 +251,14 @@ export const AccessApprovalsScreen: React.FC = () => {
   };
 
   useEffect(() => {
+    if (!canReviewApprovals) {
+      setRequests([]);
+      setMembers([]);
+      setIsLoading(false);
+      return;
+    }
     void fetchRequestsAndMembers();
-  }, [activeChurch]);
+  }, [activeChurch, canReviewApprovals]);
 
   const selectedExistingMember = useMemo(
     () => members.find((m) => m.id === chosenMemberId) || null,
@@ -534,7 +544,7 @@ export const AccessApprovalsScreen: React.FC = () => {
       setIsApproveModalOpen(false);
       setSelectedRequest(null);
       await fetchRequestsAndMembers();
-      await refreshUserData();
+      await Promise.all([refreshPendingApprovals(), refreshUserData()]);
     } catch (err: unknown) {
       setActionError(err instanceof Error ? err.message : 'Approval failed.');
     } finally {
@@ -558,6 +568,7 @@ export const AccessApprovalsScreen: React.FC = () => {
       setIsReturnModalOpen(false);
       setReturnTargetRequest(null);
       await fetchRequestsAndMembers();
+      await refreshPendingApprovals();
     } catch (err: unknown) {
       alert(err instanceof Error ? err.message : 'Return for correction failed.');
     } finally {
@@ -586,6 +597,7 @@ export const AccessApprovalsScreen: React.FC = () => {
       setIsRejectModalOpen(false);
       setRejectTargetRequest(null);
       await fetchRequestsAndMembers();
+      await refreshPendingApprovals();
     } catch (err: unknown) {
       alert(err instanceof Error ? err.message : 'Rejection failed.');
     } finally {
@@ -596,6 +608,20 @@ export const AccessApprovalsScreen: React.FC = () => {
   const filteredRequests = requests.filter((r) => r.status === statusFilter);
   const displayedMemberMatches = memberSearchResult.matches.slice(0, 100);
   const hasMoreMemberMatches = memberSearchResult.matches.length > 100;
+
+  if (!canReviewApprovals) {
+    return (
+      <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 text-xs text-slate-300 space-y-2">
+        <div className="flex items-center gap-2 text-amber-400 font-semibold text-sm">
+          <AlertCircle className="w-4 h-4 shrink-0" />
+          <span>Accountant or Admin Access Required</span>
+        </div>
+        <p className="text-slate-400">
+          Member access approvals are restricted to Church Accountants, Church Admins, and Platform Admins.
+        </p>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-6">

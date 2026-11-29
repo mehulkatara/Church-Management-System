@@ -74,7 +74,14 @@ function formatYoYPercent(pct: number | null): string | null {
 }
 
 export const DashboardScreen: React.FC<DashboardScreenProps> = ({ onNavigate }) => {
-  const { activeChurch, activeRole, isPlatformAdmin, user, profile, pendingRequests } = useAuth();
+  const {
+    activeChurch,
+    activeRole,
+    isPlatformAdmin,
+    user,
+    profile,
+    churchPendingRequests,
+  } = useAuth();
 
   const activeCurrentFy = useMemo(() => getFinancialYear(new Date()), []);
   const [discoveredFyInputs, setDiscoveredFyInputs] = useState<string[]>([]);
@@ -654,11 +661,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({ onNavigate }) 
 
       {/* STAFF METRICS */}
       {isStaff && (
-        <div
-          className={`grid grid-cols-1 sm:grid-cols-2 ${
-            isAdminOrAccountant ? 'lg:grid-cols-3' : 'lg:grid-cols-4'
-          } gap-4`}
-        >
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
           {/* Total FY Collections */}
           <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-2">
             <span className="text-xs text-slate-400 font-medium block">
@@ -811,22 +814,24 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({ onNavigate }) 
             </div>
           </div>
 
-          {/* Pending Approvals */}
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-2">
-            <span className="text-xs text-slate-400 font-medium block">
-              Pending Approvals
-            </span>
-            <div className="text-2xl font-bold font-mono tabular-nums text-amber-400">
-              {pendingRequests.length}
+          {/* Pending Approvals (Accountant, Church Admin, and Platform Admin only) */}
+          {isAdminOrAccountant && (
+            <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-2">
+              <span className="text-xs text-slate-400 font-medium block">
+                Pending Approvals
+              </span>
+              <div className="text-2xl font-bold font-mono tabular-nums text-amber-400">
+                {churchPendingRequests.length}
+              </div>
+              <button
+                type="button"
+                onClick={() => onNavigate('approvals')}
+                className="text-[11px] text-sky-400 hover:text-sky-300 underline font-medium block cursor-pointer"
+              >
+                Review queue &rarr;
+              </button>
             </div>
-            <button
-              type="button"
-              onClick={() => onNavigate('approvals')}
-              className="text-[11px] text-sky-400 hover:text-sky-300 underline font-medium block cursor-pointer"
-            >
-              Review queue &rarr;
-            </button>
-          </div>
+          )}
         </div>
       )}
 

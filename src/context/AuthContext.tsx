@@ -1,6 +1,7 @@
 import React, { createContext, useContext, useEffect, useState, useMemo, useCallback } from 'react';
 import type { User, Session } from '@supabase/supabase-js';
 import { supabase, supabaseConfig, parseOAuthCallback, parseTokenString } from '../lib/supabase';
+import { fetchAllPages } from '../lib/supabase-pagination';
 import type { Church, Profile, ChurchAccess, AccessRequest, UserRole } from '../types/database';
 import {
   getHighestChurchRole,
@@ -29,6 +30,7 @@ interface AuthContextType {
   activeRole: UserRole | 'none';
   churchAccessList: ChurchAccess[];
   pendingRequests: AccessRequest[];
+  churchPendingRequests: AccessRequest[];
   userRequests: AccessRequest[];
   activeRequest: AccessRequest | null;
   googleProviderToken: string | null;
@@ -38,6 +40,7 @@ interface AuthContextType {
   updateScopedChurchInState: (church: Church) => void;
   clearScopedChurch: () => void;
   refreshUserData: () => Promise<void>;
+  refreshPendingApprovals: () => Promise<void>;
   signOut: () => Promise<void>;
   loginAsPersona: (persona: string) => void;
   authenticateWithToken: (tokenOrUrl: string) => boolean;
@@ -83,6 +86,7 @@ export const AuthProvider: React.FC<{
     );
   });
   const [userRequests, setUserRequests] = useState<AccessRequest[]>([]);
+  const [churchPendingRequests, setChurchPendingRequests] = useState<AccessRequest[]>([]);
   const [googleProviderToken, setGoogleProviderToken] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
@@ -319,6 +323,7 @@ export const AuthProvider: React.FC<{
             church: targetChurch,
           },
         ]);
+        setChurchPendingRequests([]);
         setIsLoading(false);
         return true;
       }
@@ -356,6 +361,7 @@ export const AuthProvider: React.FC<{
         setAuthorizedChurches([targetChurch]);
         setActiveChurch(targetChurch);
         setUserRequests([]);
+        setChurchPendingRequests([]);
         setIsLoading(false);
         return true;
       }
@@ -394,6 +400,7 @@ export const AuthProvider: React.FC<{
         setAuthorizedChurches(allDemoChurches);
         setActiveChurch(targetChurch);
         setUserRequests([]);
+        setChurchPendingRequests([]);
         setIsLoading(false);
         return true;
       }
@@ -420,6 +427,7 @@ export const AuthProvider: React.FC<{
         setAuthorizedChurches(DEFAULT_PREVIEW_CHURCHES);
         setActiveChurch(targetChurch);
         setUserRequests([]);
+        setChurchPendingRequests([]);
         setIsLoading(false);
         return true;
       }
@@ -840,9 +848,80 @@ export const AuthProvider: React.FC<{
     }
   }, [onReplacePath, pathname]);
 
+  const canReviewAccessApprovals = useMemo<boolean>(() => {
+    if (!activeChurch || !user) return false;
+    return isPlatformAdmin || activeRole === 'admin' || activeRole === 'accountant';
+  }, [activeChurch, user, isPlatformAdmin, activeRole]);
+
+  const refreshPendingApprovals = useCallback(async () => {
+    const storedPersona =
+      typeof window !== 'undefined'
+        ? window.sessionStorage.getItem('cms_preview_persona')
+        : null;
+    if (storedPersona) {
+      return;
+    }
+
+    if (!supabase || !activeChurch || !canReviewAccessApprovals) {
+      setChurchPendingRequests([]);
+      return;
+    }
+
+    const client = supabase;
+    try {
+      const pendingRows = await fetchAllPages<AccessRequest>((from, to) =>
+        client
+          .from('access_requests')
+          .select('*, church:churches(*)')
+          .eq('church_id', activeChurch.id)
+          .eq('status', 'pending')
+          .order('requested_at', { ascending: false })
+          .order('id', { ascending: true })
+          .range(from, to)
+      );
+      setChurchPendingRequests(pendingRows);
+    } catch (err) {
+      console.error('Error loading church pending approval requests:', err);
+    }
+  }, [activeChurch, canReviewAccessApprovals]);
+
+  useEffect(() => {
+    void refreshPendingApprovals();
+
+    const storedPersona =
+      typeof window !== 'undefined'
+        ? window.sessionStorage.getItem('cms_preview_persona')
+        : null;
+    if (storedPersona || !supabase || !activeChurch || !canReviewAccessApprovals) {
+      return;
+    }
+
+    const client = supabase;
+    const channel = client
+      .channel(`church-pending-approvals-${activeChurch.id}`)
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'access_requests',
+          filter: `church_id=eq.${activeChurch.id}`,
+        },
+        () => {
+          void refreshPendingApprovals();
+        }
+      )
+      .subscribe();
+
+    return () => {
+      void client.removeChannel(channel);
+    };
+  }, [activeChurch, canReviewAccessApprovals, refreshPendingApprovals]);
+
   const refreshUserData = async () => {
     if (user) {
       await fetchUserData(user);
+      await refreshPendingApprovals();
     }
   };
 
@@ -870,6 +949,7 @@ export const AuthProvider: React.FC<{
     setChurchAccessList([]);
     setAuthorizedChurches([]);
     setUserRequests([]);
+    setChurchPendingRequests([]);
 
     // Keep user on /<slug> branded login page if they signed out from a church link
     if (scopedChurch && onReplacePath) {
@@ -995,6 +1075,7 @@ export const AuthProvider: React.FC<{
         activeRole,
         churchAccessList,
         pendingRequests,
+        churchPendingRequests,
         userRequests,
         activeRequest,
         googleProviderToken,
@@ -1004,6 +1085,7 @@ export const AuthProvider: React.FC<{
         updateScopedChurchInState,
         clearScopedChurch,
         refreshUserData,
+        refreshPendingApprovals,
         signOut,
         loginAsPersona,
         authenticateWithToken,

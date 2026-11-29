@@ -50,11 +50,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
   isMobileOpen,
   onCloseMobile,
 }) => {
-  const { activeRole, isPlatformAdmin, pendingRequests } = useAuth();
+  const { activeRole, isPlatformAdmin, churchPendingRequests } = useAuth();
 
-  const isStaff = activeRole === 'admin' || activeRole === 'accountant' || activeRole === 'collector' || isPlatformAdmin;
+  const isStaff = activeRole === 'admin' || activeRole === 'accountant' || 'collector' === activeRole || isPlatformAdmin;
   const isAccountantOrAdmin = activeRole === 'admin' || activeRole === 'accountant' || isPlatformAdmin;
-  const isAccountantOnly = activeRole === 'accountant' || isPlatformAdmin;
   const isAdmin = activeRole === 'admin' || isPlatformAdmin;
   const isMember = activeRole === 'member';
 
@@ -122,16 +121,16 @@ export const Sidebar: React.FC<SidebarProps> = ({
           </>
         )}
 
-        {/* Approvals (Accountant) */}
-        {isAccountantOnly && (
+        {/* Approvals (Accountant, Church Admin, and Platform Admin) */}
+        {isAccountantOrAdmin && (
           <button onClick={() => handleNav('approvals')} className={navItemClass('approvals')}>
             <div className="flex items-center gap-2.5">
               <UserCheck className="w-4 h-4" />
               <span>Access Approvals</span>
             </div>
-            {pendingRequests.length > 0 && (
-              <span className="bg-amber-500 text-slate-950 font-bold text-[10px] px-1.5 py-0.5 rounded-full">
-                {pendingRequests.length}
+            {churchPendingRequests.length > 0 && (
+              <span className="bg-amber-500 text-slate-950 font-bold font-mono tabular-nums text-[10px] px-1.5 py-0.5 rounded-full">
+                {churchPendingRequests.length}
               </span>
             )}
           </button>
