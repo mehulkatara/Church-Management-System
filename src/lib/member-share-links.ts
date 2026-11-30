@@ -11,7 +11,9 @@ import {
   getFinancialYearOptions,
   getFinancialYear,
   suggestChurchSlug,
+  maskLeaderboardDonorName,
 } from './domain-logic';
+import { loadPreviewLeaderboardPreferences } from './leaderboard-settings';
 
 const PREVIEW_LINKS_KEY = 'cms_preview_share_links';
 
@@ -280,74 +282,83 @@ function buildPreviewPortalPayload(stored: PreviewStoredShareLink): MemberPortal
     },
   ];
 
-  const leaderboardFys: MemberPortalLeaderboardFy[] = [
-    {
-      fy_code: currentFy.fyCode,
-      my_standing: {
-        rank: 2,
-        display_name: stored.member_snapshot.full_name,
-        display_member_number: stored.member_snapshot.member_number,
-        total_amount: 7500,
-        is_active: stored.member_snapshot.membership_status === 'active',
-        is_self: true,
-      },
-      top_10: [
+  const lbPrefs = loadPreviewLeaderboardPreferences(stored.church_id);
+  const showLeaderboard = lbPrefs.show_in_share_links;
+  const maskNames = showLeaderboard && lbPrefs.mask_member_names;
+
+  const formatPeerName = (name: string, isSelf: boolean) =>
+    maskNames && !isSelf ? maskLeaderboardDonorName(name) : name;
+
+  const leaderboardFys: MemberPortalLeaderboardFy[] = showLeaderboard
+    ? [
         {
-          rank: 1,
-          display_name: 'Samuel Jayakumar',
-          display_member_number: 'M-0003',
-          total_amount: 14500,
-          is_active: true,
-          is_self: false,
+          fy_code: currentFy.fyCode,
+          my_standing: {
+            rank: 2,
+            display_name: stored.member_snapshot.full_name,
+            display_member_number: stored.member_snapshot.member_number,
+            total_amount: 7500,
+            is_active: stored.member_snapshot.membership_status === 'active',
+            is_self: true,
+          },
+          top_10: [
+            {
+              rank: 1,
+              display_name: formatPeerName('Samuel Jayakumar', false),
+              display_member_number: 'M-0003',
+              total_amount: 14500,
+              is_active: true,
+              is_self: false,
+            },
+            {
+              rank: 2,
+              display_name: stored.member_snapshot.full_name,
+              display_member_number: stored.member_snapshot.member_number,
+              total_amount: 7500,
+              is_active: stored.member_snapshot.membership_status === 'active',
+              is_self: true,
+            },
+            {
+              rank: 3,
+              display_name: formatPeerName('Grace Hannah', false),
+              display_member_number: 'M-0002',
+              total_amount: 5200,
+              is_active: true,
+              is_self: false,
+            },
+          ],
         },
         {
-          rank: 2,
-          display_name: stored.member_snapshot.full_name,
-          display_member_number: stored.member_snapshot.member_number,
-          total_amount: 7500,
-          is_active: stored.member_snapshot.membership_status === 'active',
-          is_self: true,
+          fy_code: prevFy.fyCode,
+          my_standing: {
+            rank: 1,
+            display_name: stored.member_snapshot.full_name,
+            display_member_number: stored.member_snapshot.member_number,
+            total_amount: 10000,
+            is_active: stored.member_snapshot.membership_status === 'active',
+            is_self: true,
+          },
+          top_10: [
+            {
+              rank: 1,
+              display_name: stored.member_snapshot.full_name,
+              display_member_number: stored.member_snapshot.member_number,
+              total_amount: 10000,
+              is_active: stored.member_snapshot.membership_status === 'active',
+              is_self: true,
+            },
+            {
+              rank: 2,
+              display_name: formatPeerName('Ebenezer Raj', false),
+              display_member_number: 'M-0001',
+              total_amount: 8000,
+              is_active: true,
+              is_self: false,
+            },
+          ],
         },
-        {
-          rank: 3,
-          display_name: 'Grace Hannah',
-          display_member_number: 'M-0002',
-          total_amount: 5200,
-          is_active: true,
-          is_self: false,
-        },
-      ],
-    },
-    {
-      fy_code: prevFy.fyCode,
-      my_standing: {
-        rank: 1,
-        display_name: stored.member_snapshot.full_name,
-        display_member_number: stored.member_snapshot.member_number,
-        total_amount: 10000,
-        is_active: stored.member_snapshot.membership_status === 'active',
-        is_self: true,
-      },
-      top_10: [
-        {
-          rank: 1,
-          display_name: stored.member_snapshot.full_name,
-          display_member_number: stored.member_snapshot.member_number,
-          total_amount: 10000,
-          is_active: stored.member_snapshot.membership_status === 'active',
-          is_self: true,
-        },
-        {
-          rank: 2,
-          display_name: 'Ebenezer Raj',
-          display_member_number: 'M-0001',
-          total_amount: 8000,
-          is_active: true,
-          is_self: false,
-        },
-      ],
-    },
-  ];
+      ]
+    : [];
 
   return {
     success: true,
@@ -362,6 +373,8 @@ function buildPreviewPortalPayload(stored: PreviewStoredShareLink): MemberPortal
     },
     member: stored.member_snapshot,
     donations,
+    leaderboard_enabled: showLeaderboard,
+    leaderboard_names_masked: maskNames,
     leaderboard_fys: leaderboardFys,
   };
 }

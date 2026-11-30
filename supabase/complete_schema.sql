@@ -3237,7 +3237,10 @@ DECLARE
     v_church_public JSONB;
     v_member RECORD;
     v_donations JSONB;
-    v_leaderboard_fys JSONB;
+    v_leaderboard_prefs JSONB;
+    v_show_in_share_links BOOLEAN := true;
+    v_mask_member_names BOOLEAN := false;
+    v_leaderboard_fys JSONB := '[]'::jsonb;
 BEGIN
     IF length(v_clean_token) < 16 THEN
         RETURN jsonb_build_object(
@@ -3349,110 +3352,123 @@ BEGIN
       AND d.member_id = v_link.member_id
       AND d.deleted_at IS NULL;
 
-    -- Build competition rankings grouped by Indian Financial Year (Apr 1 - Mar 31)
-    WITH fy_donations AS (
-        SELECT
-            d.member_id,
-            m.full_name,
-            m.member_number,
-            (m.membership_status = 'active') AS is_active,
-            CASE
-                WHEN EXTRACT(MONTH FROM d.donation_date) >= 4 THEN EXTRACT(YEAR FROM d.donation_date)::INT
-                ELSE EXTRACT(YEAR FROM d.donation_date)::INT - 1
-            END AS fy_start_year,
-            d.amount
-        FROM public.donations d
-        JOIN public.members m ON m.id = d.member_id AND m.church_id = d.church_id
-        WHERE d.church_id = v_link.church_id
-          AND d.deleted_at IS NULL
-          AND m.membership_status = 'active'
-    ),
-    fy_totals AS (
-        SELECT
-            fy_start_year,
-            (fy_start_year::text || '-' || right((fy_start_year + 1)::text, 2)) AS fy_code,
-            member_id,
-            full_name,
-            member_number,
-            is_active,
-            SUM(amount)::NUMERIC(14, 2) AS total_amount
-        FROM fy_donations
-        GROUP BY fy_start_year, member_id, full_name, member_number, is_active
-    ),
-    ranked AS (
-        SELECT
-            fy_start_year,
-            fy_code,
-            member_id,
-            full_name,
-            member_number,
-            is_active,
-            total_amount,
-            (member_id = v_link.member_id) AS is_self,
-            RANK() OVER (PARTITION BY fy_code ORDER BY total_amount DESC)::INT AS donor_rank,
-            ROW_NUMBER() OVER (PARTITION BY fy_code ORDER BY total_amount DESC, full_name ASC, member_id ASC)::INT AS sort_idx
-        FROM fy_totals
-    ),
-    formatted AS (
-        SELECT
-            fy_start_year,
-            fy_code,
-            donor_rank,
-            sort_idx,
-            total_amount,
-            is_active,
-            is_self,
-            full_name AS display_name,
-            member_number AS display_member_number
-        FROM ranked
-    ),
-    fy_summaries AS (
-        SELECT
-            fy_start_year,
-            fy_code,
-            COALESCE(
-                (
-                    SELECT jsonb_agg(
-                        jsonb_build_object(
-                            'rank', f2.donor_rank,
-                            'display_name', f2.display_name,
-                            'display_member_number', f2.display_member_number,
-                            'total_amount', f2.total_amount,
-                            'is_active', f2.is_active,
-                            'is_self', f2.is_self
+    -- Read church-wide leaderboard visibility & name-masking preferences
+    v_leaderboard_prefs := public.get_church_leaderboard_preferences(v_link.church_id);
+    v_show_in_share_links := COALESCE((v_leaderboard_prefs->>'show_in_share_links')::BOOLEAN, true);
+    v_mask_member_names := COALESCE((v_leaderboard_prefs->>'mask_member_names')::BOOLEAN, false);
+
+    IF v_show_in_share_links THEN
+        -- Build competition rankings grouped by Indian Financial Year (Apr 1 - Mar 31)
+        WITH fy_donations AS (
+            SELECT
+                d.member_id,
+                m.full_name,
+                m.member_number,
+                (m.membership_status = 'active') AS is_active,
+                CASE
+                    WHEN EXTRACT(MONTH FROM d.donation_date) >= 4 THEN EXTRACT(YEAR FROM d.donation_date)::INT
+                    ELSE EXTRACT(YEAR FROM d.donation_date)::INT - 1
+                END AS fy_start_year,
+                d.amount
+            FROM public.donations d
+            JOIN public.members m ON m.id = d.member_id AND m.church_id = d.church_id
+            WHERE d.church_id = v_link.church_id
+              AND d.deleted_at IS NULL
+              AND m.membership_status = 'active'
+        ),
+        fy_totals AS (
+            SELECT
+                fy_start_year,
+                (fy_start_year::text || '-' || right((fy_start_year + 1)::text, 2)) AS fy_code,
+                member_id,
+                full_name,
+                member_number,
+                is_active,
+                SUM(amount)::NUMERIC(14, 2) AS total_amount
+            FROM fy_donations
+            GROUP BY fy_start_year, member_id, full_name, member_number, is_active
+        ),
+        ranked AS (
+            SELECT
+                fy_start_year,
+                fy_code,
+                member_id,
+                full_name,
+                member_number,
+                is_active,
+                total_amount,
+                (member_id = v_link.member_id) AS is_self,
+                RANK() OVER (PARTITION BY fy_code ORDER BY total_amount DESC)::INT AS donor_rank,
+                ROW_NUMBER() OVER (PARTITION BY fy_code ORDER BY total_amount DESC, full_name ASC, member_id ASC)::INT AS sort_idx
+            FROM fy_totals
+        ),
+        formatted AS (
+            SELECT
+                fy_start_year,
+                fy_code,
+                donor_rank,
+                sort_idx,
+                total_amount,
+                is_active,
+                is_self,
+                CASE
+                    WHEN v_mask_member_names AND NOT is_self
+                        THEN public.mask_leaderboard_name(full_name)
+                    ELSE full_name
+                END AS display_name,
+                member_number AS display_member_number
+            FROM ranked
+        ),
+        fy_summaries AS (
+            SELECT
+                fy_start_year,
+                fy_code,
+                COALESCE(
+                    (
+                        SELECT jsonb_agg(
+                            jsonb_build_object(
+                                'rank', f2.donor_rank,
+                                'display_name', f2.display_name,
+                                'display_member_number', f2.display_member_number,
+                                'total_amount', f2.total_amount,
+                                'is_active', f2.is_active,
+                                'is_self', f2.is_self
+                            )
+                            ORDER BY f2.sort_idx
                         )
-                        ORDER BY f2.sort_idx
+                        FROM formatted f2
+                        WHERE f2.fy_code = f.fy_code AND f2.sort_idx <= 10
+                    ),
+                    '[]'::jsonb
+                ) AS top_10,
+                (
+                    SELECT jsonb_build_object(
+                        'rank', f3.donor_rank,
+                        'display_name', f3.display_name,
+                        'display_member_number', f3.display_member_number,
+                        'total_amount', f3.total_amount,
+                        'is_active', f3.is_active,
+                        'is_self', true
                     )
-                    FROM formatted f2
-                    WHERE f2.fy_code = f.fy_code AND f2.sort_idx <= 10
-                ),
-                '[]'::jsonb
-            ) AS top_10,
-            (
-                SELECT jsonb_build_object(
-                    'rank', f3.donor_rank,
-                    'display_name', f3.display_name,
-                    'display_member_number', f3.display_member_number,
-                    'total_amount', f3.total_amount,
-                    'is_active', f3.is_active,
-                    'is_self', true
-                )
-                FROM formatted f3
-                WHERE f3.fy_code = f.fy_code AND f3.is_self = true
-                LIMIT 1
-            ) AS my_standing
-        FROM (SELECT DISTINCT fy_start_year, fy_code FROM formatted) f
-    )
-    SELECT COALESCE(jsonb_agg(
-        jsonb_build_object(
-            'fy_code', fy_code,
-            'top_10', top_10,
-            'my_standing', my_standing
+                    FROM formatted f3
+                    WHERE f3.fy_code = f.fy_code AND f3.is_self = true
+                    LIMIT 1
+                ) AS my_standing
+            FROM (SELECT DISTINCT fy_start_year, fy_code FROM formatted) f
         )
-        ORDER BY fy_start_year DESC
-    ), '[]'::jsonb)
-    INTO v_leaderboard_fys
-    FROM fy_summaries;
+        SELECT COALESCE(jsonb_agg(
+            jsonb_build_object(
+                'fy_code', fy_code,
+                'top_10', top_10,
+                'my_standing', my_standing
+            )
+            ORDER BY fy_start_year DESC
+        ), '[]'::jsonb)
+        INTO v_leaderboard_fys
+        FROM fy_summaries;
+    ELSE
+        v_leaderboard_fys := '[]'::jsonb;
+    END IF;
 
     INSERT INTO public.audit_logs (
         church_id,
@@ -3497,6 +3513,8 @@ BEGIN
             'membership_status', v_member.membership_status
         ),
         'donations', v_donations,
+        'leaderboard_enabled', v_show_in_share_links,
+        'leaderboard_names_masked', (v_show_in_share_links AND v_mask_member_names),
         'leaderboard_fys', v_leaderboard_fys
     );
 END;
@@ -4729,6 +4747,311 @@ $$;
 
 REVOKE ALL ON FUNCTION public.upsert_church_url_shortener(UUID, BOOLEAN, TEXT, BOOLEAN) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.upsert_church_url_shortener(UUID, BOOLEAN, TEXT, BOOLEAN) TO authenticated;
+
+-- 29. LEADERBOARD PRIVACY & VISIBILITY CONTROLS (Partial masking R*** K*** + Member/Share-link toggles)
+CREATE OR REPLACE FUNCTION public.mask_leaderboard_name(
+    p_full_name TEXT
+)
+RETURNS TEXT
+LANGUAGE sql
+IMMUTABLE
+AS $$
+    SELECT COALESCE(
+        NULLIF(
+            (
+                SELECT string_agg(substr(word, 1, 1) || '***', ' ')
+                FROM regexp_split_to_table(
+                    btrim(regexp_replace(COALESCE(p_full_name, ''), '\s+', ' ', 'g')),
+                    '\s+'
+                ) AS word
+                WHERE length(word) > 0
+            ),
+            ''
+        ),
+        'M***'
+    );
+$$;
+
+CREATE OR REPLACE FUNCTION public.get_church_leaderboard_preferences(
+    p_church_id UUID
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+STABLE
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+    v_raw JSONB;
+    v_mask BOOLEAN := false;
+    v_show_members BOOLEAN := true;
+    v_show_links BOOLEAN := true;
+BEGIN
+    IF p_church_id IS NULL THEN
+        RETURN jsonb_build_object(
+            'mask_member_names', false,
+            'show_to_members', true,
+            'show_in_share_links', true
+        );
+    END IF;
+
+    SELECT setting_value INTO v_raw
+    FROM public.church_settings
+    WHERE church_id = p_church_id
+      AND setting_key = 'leaderboard_preferences';
+
+    IF v_raw IS NOT NULL AND jsonb_typeof(v_raw) = 'object' THEN
+        IF jsonb_typeof(v_raw->'mask_member_names') = 'boolean' THEN
+            v_mask := (v_raw->>'mask_member_names')::BOOLEAN;
+        END IF;
+        IF jsonb_typeof(v_raw->'show_to_members') = 'boolean' THEN
+            v_show_members := (v_raw->>'show_to_members')::BOOLEAN;
+        END IF;
+        IF jsonb_typeof(v_raw->'show_in_share_links') = 'boolean' THEN
+            v_show_links := (v_raw->>'show_in_share_links')::BOOLEAN;
+        END IF;
+    END IF;
+
+    RETURN jsonb_build_object(
+        'mask_member_names', v_mask,
+        'show_to_members', v_show_members,
+        'show_in_share_links', v_show_links
+    );
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.get_church_leaderboard_preferences(UUID) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.get_church_leaderboard_preferences(UUID) TO authenticated;
+
+CREATE OR REPLACE FUNCTION public.upsert_church_leaderboard_settings(
+    p_church_id UUID,
+    p_mask_member_names BOOLEAN DEFAULT false,
+    p_show_to_members BOOLEAN DEFAULT true,
+    p_show_in_share_links BOOLEAN DEFAULT true
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+    v_actor_id UUID := auth.uid();
+    v_role TEXT;
+    v_prev_value JSONB;
+    v_new_value JSONB;
+    v_now TIMESTAMPTZ := timezone('utc'::text, now());
+BEGIN
+    IF v_actor_id IS NULL THEN
+        RAISE EXCEPTION 'Authentication required.';
+    END IF;
+
+    IF NOT public.is_platform_admin(v_actor_id) THEN
+        v_role := public.get_auth_church_role(p_church_id, v_actor_id);
+        IF v_role IS NULL OR v_role NOT IN ('admin', 'accountant') THEN
+            RAISE EXCEPTION 'Only Church Admins, Platform Admins, and Accountants can configure leaderboard settings.';
+        END IF;
+    END IF;
+
+    IF NOT EXISTS (SELECT 1 FROM public.churches WHERE id = p_church_id) THEN
+        RAISE EXCEPTION 'Church not found.';
+    END IF;
+
+    v_prev_value := public.get_church_leaderboard_preferences(p_church_id);
+    v_new_value := jsonb_build_object(
+        'mask_member_names', COALESCE(p_mask_member_names, false),
+        'show_to_members', COALESCE(p_show_to_members, true),
+        'show_in_share_links', COALESCE(p_show_in_share_links, true)
+    );
+
+    INSERT INTO public.church_settings (
+        church_id,
+        setting_key,
+        setting_value,
+        updated_at,
+        updated_by
+    ) VALUES (
+        p_church_id,
+        'leaderboard_preferences',
+        v_new_value,
+        v_now,
+        v_actor_id
+    )
+    ON CONFLICT (church_id, setting_key) DO UPDATE SET
+        setting_value = EXCLUDED.setting_value,
+        updated_at = EXCLUDED.updated_at,
+        updated_by = EXCLUDED.updated_by;
+
+    INSERT INTO public.audit_logs (
+        church_id,
+        actor_user_id,
+        action,
+        entity_type,
+        entity_id,
+        change_summary,
+        previous_state,
+        new_state,
+        reason
+    ) VALUES (
+        p_church_id,
+        v_actor_id,
+        'church.leaderboard_preferences_updated',
+        'church_setting',
+        p_church_id::text || ':leaderboard_preferences',
+        'Updated church leaderboard privacy & visibility settings',
+        v_prev_value,
+        v_new_value,
+        'Church leaderboard preferences updated'
+    );
+
+    RETURN v_new_value;
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.upsert_church_leaderboard_settings(UUID, BOOLEAN, BOOLEAN, BOOLEAN) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.upsert_church_leaderboard_settings(UUID, BOOLEAN, BOOLEAN, BOOLEAN) TO authenticated;
+
+CREATE OR REPLACE FUNCTION public.get_church_leaderboard(
+    p_church_id UUID,
+    p_start_date DATE,
+    p_end_date DATE
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+    v_actor_id UUID := auth.uid();
+    v_role TEXT;
+    v_is_staff BOOLEAN := false;
+    v_prefs JSONB;
+    v_mask_names BOOLEAN := false;
+    v_show_to_members BOOLEAN := true;
+    v_apply_mask BOOLEAN := false;
+    v_current_member_id UUID;
+    v_available_fys JSONB := '[]'::jsonb;
+    v_rankings JSONB := '[]'::jsonb;
+BEGIN
+    IF v_actor_id IS NULL THEN
+        RAISE EXCEPTION 'Authentication required.';
+    END IF;
+
+    IF p_church_id IS NULL THEN
+        RAISE EXCEPTION 'Church ID is required.';
+    END IF;
+
+    IF public.is_platform_admin(v_actor_id) THEN
+        v_is_staff := true;
+        v_role := 'platform_admin';
+    ELSE
+        v_role := public.get_auth_church_role(p_church_id, v_actor_id);
+        IF v_role IS NULL OR v_role NOT IN ('admin', 'accountant', 'collector', 'member') THEN
+            RAISE EXCEPTION 'You do not have access to this church leaderboard.';
+        END IF;
+        v_is_staff := (v_role IN ('admin', 'accountant', 'collector'));
+    END IF;
+
+    v_prefs := public.get_church_leaderboard_preferences(p_church_id);
+    v_mask_names := COALESCE((v_prefs->>'mask_member_names')::BOOLEAN, false);
+    v_show_to_members := COALESCE((v_prefs->>'show_to_members')::BOOLEAN, true);
+
+    SELECT mal.member_id
+    INTO v_current_member_id
+    FROM public.member_account_links mal
+    WHERE mal.church_id = p_church_id
+      AND mal.user_id = v_actor_id
+    LIMIT 1;
+
+    IF NOT v_is_staff AND NOT v_show_to_members THEN
+        RETURN jsonb_build_object(
+            'is_hidden', true,
+            'names_masked', v_mask_names,
+            'current_member_id', v_current_member_id,
+            'available_fys', '[]'::jsonb,
+            'preferences', v_prefs,
+            'rankings', '[]'::jsonb
+        );
+    END IF;
+
+    v_apply_mask := (NOT v_is_staff) AND v_mask_names;
+
+    SELECT COALESCE(jsonb_agg(fy_code ORDER BY fy_start_year DESC), '[]'::jsonb)
+    INTO v_available_fys
+    FROM (
+        SELECT DISTINCT
+            fy_start_year,
+            (fy_start_year::text || '-' || right((fy_start_year + 1)::text, 2)) AS fy_code
+        FROM (
+            SELECT
+                CASE
+                    WHEN EXTRACT(MONTH FROM d.donation_date) >= 4 THEN EXTRACT(YEAR FROM d.donation_date)::INT
+                    ELSE EXTRACT(YEAR FROM d.donation_date)::INT - 1
+                END AS fy_start_year
+            FROM public.donations d
+            JOIN public.members m ON m.id = d.member_id AND m.church_id = d.church_id
+            WHERE d.church_id = p_church_id
+              AND d.deleted_at IS NULL
+              AND m.membership_status = 'active'
+        ) raw_years
+    ) distinct_fys;
+
+    WITH member_totals AS (
+        SELECT
+            m.id AS member_id,
+            m.full_name,
+            m.member_number,
+            SUM(d.amount)::NUMERIC(14, 2) AS total_amount
+        FROM public.donations d
+        JOIN public.members m ON m.id = d.member_id AND m.church_id = d.church_id
+        WHERE d.church_id = p_church_id
+          AND d.deleted_at IS NULL
+          AND m.membership_status = 'active'
+          AND d.donation_date >= p_start_date
+          AND d.donation_date <= p_end_date
+        GROUP BY m.id, m.full_name, m.member_number
+    ),
+    ranked AS (
+        SELECT
+            member_id,
+            full_name,
+            member_number,
+            total_amount,
+            (v_current_member_id IS NOT NULL AND member_id = v_current_member_id) AS is_self,
+            RANK() OVER (ORDER BY total_amount DESC)::INT AS donor_rank,
+            ROW_NUMBER() OVER (ORDER BY total_amount DESC, full_name ASC, member_id ASC)::INT AS sort_idx
+        FROM member_totals
+    )
+    SELECT COALESCE(jsonb_agg(
+        jsonb_build_object(
+            'rank', donor_rank,
+            'member_id', member_id,
+            'display_name', CASE
+                WHEN v_apply_mask AND NOT is_self THEN public.mask_leaderboard_name(full_name)
+                ELSE full_name
+            END,
+            'member_number', member_number,
+            'total_amount', total_amount,
+            'is_active', true,
+            'is_self', is_self
+        )
+        ORDER BY sort_idx
+    ), '[]'::jsonb)
+    INTO v_rankings
+    FROM ranked;
+
+    RETURN jsonb_build_object(
+        'is_hidden', false,
+        'names_masked', v_apply_mask,
+        'current_member_id', v_current_member_id,
+        'available_fys', v_available_fys,
+        'preferences', v_prefs,
+        'rankings', v_rankings
+    );
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.get_church_leaderboard(UUID, DATE, DATE) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.get_church_leaderboard(UUID, DATE, DATE) TO authenticated;
 
 -- ==============================================================================
 -- SECTION 7: BACKFILL PROFILES FOR EXISTING AUTH USERS (IF ANY REMAIN)

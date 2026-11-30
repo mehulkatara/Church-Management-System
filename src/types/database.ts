@@ -361,6 +361,12 @@ export interface MemberPortalLeaderboardFy {
   my_standing: MemberPortalLeaderboardEntry | null;
 }
 
+export interface LeaderboardPreferences {
+  mask_member_names: boolean;
+  show_to_members: boolean;
+  show_in_share_links: boolean;
+}
+
 export interface MemberPortalPayload {
   success: boolean;
   error_code?: 'invalid' | 'revoked' | 'already_used';
@@ -386,5 +392,7 @@ export interface MemberPortalPayload {
     membership_status: MembershipStatus;
   };
   donations?: MemberPortalDonation[];
+  leaderboard_enabled?: boolean;
+  leaderboard_names_masked?: boolean;
   leaderboard_fys?: MemberPortalLeaderboardFy[];
 }

@@ -12,6 +12,8 @@ import {
   validateAndroidSmsGatewayUrl,
   formatPhoneForSmsGateway,
   validateUrlVanishApiKey,
+  DEFAULT_LEADERBOARD_PREFERENCES,
+  normalizeLeaderboardPreferences,
 } from '../../lib/domain-logic';
 import {
   getPreviewChurches,
@@ -27,9 +29,14 @@ import {
   getChurchUrlShortenerStatus,
   upsertChurchUrlShortener,
 } from '../../lib/url-shortener';
+import {
+  getChurchLeaderboardPreferences,
+  saveChurchLeaderboardPreferences,
+} from '../../lib/leaderboard-settings';
 import type {
   AndroidSmsGatewayStatus,
   ChurchUrlShortenerStatus,
+  LeaderboardPreferences,
 } from '../../types/database';
 import {
   Settings,
@@ -47,6 +54,7 @@ import {
   Server,
   KeyRound,
   Trash2,
+  Trophy,
 } from 'lucide-react';
 
 export const SettingsScreen: React.FC = () => {
@@ -54,8 +62,10 @@ export const SettingsScreen: React.FC = () => {
     activeChurch,
     activeRole,
     isPlatformAdmin,
+    leaderboardPreferences,
     refreshUserData,
     updateScopedChurchInState,
+    updateLeaderboardPreferencesInState,
   } = useAuth();
 
   const [slugInput, setSlugInput] = useState(activeChurch?.slug || '');
@@ -63,6 +73,15 @@ export const SettingsScreen: React.FC = () => {
   const [slugSuccess, setSlugSuccess] = useState<string | null>(null);
   const [slugError, setSlugError] = useState<string | null>(null);
   const [copiedLink, setCopiedLink] = useState(false);
+
+  // Leaderboard Privacy & Visibility State (Platform Admin, Church Admin, & Accountant)
+  const [lbPrefs, setLbPrefs] = useState<LeaderboardPreferences>({
+    ...DEFAULT_LEADERBOARD_PREFERENCES,
+  });
+  const [isLoadingLbPrefs, setIsLoadingLbPrefs] = useState(false);
+  const [isSavingLbPrefs, setIsSavingLbPrefs] = useState(false);
+  const [lbSuccess, setLbSuccess] = useState<string | null>(null);
+  const [lbError, setLbError] = useState<string | null>(null);
 
   // Android SMS Gateway (Plan B) State
   const [gwStatus, setGwStatus] = useState<AndroidSmsGatewayStatus | null>(null);
@@ -164,6 +183,61 @@ export const SettingsScreen: React.FC = () => {
       cancelled = true;
     };
   }, [activeChurch?.id, canConfigureUrlShortener]);
+
+  useEffect(() => {
+    if (!activeChurch?.id) {
+      setLbPrefs({ ...DEFAULT_LEADERBOARD_PREFERENCES });
+      return;
+    }
+
+    let cancelled = false;
+    const loadLeaderboardPrefs = async () => {
+      setIsLoadingLbPrefs(true);
+      setLbSuccess(null);
+      setLbError(null);
+      try {
+        const prefs = await getChurchLeaderboardPreferences(activeChurch.id);
+        if (!cancelled) {
+          setLbPrefs(normalizeLeaderboardPreferences(prefs));
+        }
+      } catch {
+        if (!cancelled) {
+          setLbPrefs(normalizeLeaderboardPreferences(leaderboardPreferences));
+        }
+      } finally {
+        if (!cancelled) setIsLoadingLbPrefs(false);
+      }
+    };
+
+    void loadLeaderboardPrefs();
+    return () => {
+      cancelled = true;
+    };
+  }, [activeChurch?.id]);
+
+  const handleSaveLeaderboardSettings = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activeChurch || !canEditChurchSettings) return;
+
+    setLbSuccess(null);
+    setLbError(null);
+    setIsSavingLbPrefs(true);
+    try {
+      const saved = await saveChurchLeaderboardPreferences({
+        churchId: activeChurch.id,
+        preferences: lbPrefs,
+      });
+      setLbPrefs(saved);
+      updateLeaderboardPreferencesInState(saved);
+      setLbSuccess('Leaderboard privacy and visibility settings saved.');
+    } catch (err: unknown) {
+      setLbError(
+        err instanceof Error ? err.message : 'Failed to save leaderboard settings.'
+      );
+    } finally {
+      setIsSavingLbPrefs(false);
+    }
+  };
 
   const canEditSlug = canEditChurchSettings;
   const origin = typeof window !== 'undefined' ? window.location.origin : '';
@@ -534,6 +608,150 @@ export const SettingsScreen: React.FC = () => {
             <span>Current Financial Year Format</span>
             <span className="font-semibold tabular-nums">{sampleAutoPrefix}142</span>
           </div>
+        </div>
+
+        {/* Leaderboard Privacy & Visibility (Admin & Accountant) */}
+        <div className="pt-4 border-t border-slate-800 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-white font-semibold">
+              <Trophy className="w-4 h-4 text-amber-400" />
+              <span>Leaderboard Privacy &amp; Visibility</span>
+            </div>
+            <span className="text-[11px] font-mono text-slate-400">
+              {isLoadingLbPrefs
+                ? 'Loading preferences...'
+                : lbPrefs.mask_member_names
+                ? 'Names Masked (R*** K***)'
+                : 'Full Names Shown'}
+            </span>
+          </div>
+
+          <p className="text-slate-400 text-[11px] leading-relaxed">
+            Control whether donor names are partially masked and whether the leaderboard appears in
+            the signed-in Member view and single-use Member Portal links. Church staff (Platform
+            Admins, Church Admins, Accountants, and Collectors) always retain full unmasked access.
+          </p>
+
+          {!canEditChurchSettings ? (
+            <div className="p-3 bg-slate-950 rounded-xl border border-slate-800 text-[11px] text-slate-400">
+              Only Church Admins, Platform Admins, and Accountants can update leaderboard visibility
+              and name masking preferences.
+            </div>
+          ) : (
+            <div className="space-y-4">
+              {lbSuccess && (
+                <div className="p-3 bg-emerald-500/10 border border-emerald-500/20 text-emerald-300 rounded-xl text-xs flex items-center gap-2">
+                  <CheckCircle2 className="w-4 h-4 shrink-0" />
+                  <span>{lbSuccess}</span>
+                </div>
+              )}
+
+              {lbError && (
+                <div className="p-3 bg-red-500/10 border border-red-500/20 text-red-300 rounded-xl text-xs flex items-center gap-2">
+                  <AlertCircle className="w-4 h-4 shrink-0" />
+                  <span>{lbError}</span>
+                </div>
+              )}
+
+              <form
+                onSubmit={handleSaveLeaderboardSettings}
+                className="space-y-3.5 bg-slate-950 p-4 rounded-2xl border border-slate-800"
+              >
+                <label className="flex items-center justify-between gap-3 cursor-pointer pb-3 border-b border-slate-800/80">
+                  <div>
+                    <span className="block text-xs font-semibold text-white">
+                      Mask Donor Names for Members &amp; Share Links
+                    </span>
+                    <span className="text-[11px] text-slate-400">
+                      Displays peer names as partial initials (for example,{' '}
+                      <span className="font-mono text-slate-200">&quot;Rajan Kumar&quot;</span>{' '}
+                      &rarr;{' '}
+                      <span className="font-mono text-sky-300">&quot;R*** K***&quot;</span>). Staff
+                      still see full names.
+                    </span>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={lbPrefs.mask_member_names}
+                    onChange={(e) => {
+                      const checked = e.target.checked;
+                      setLbPrefs((prev) => ({ ...prev, mask_member_names: checked }));
+                      if (lbSuccess) setLbSuccess(null);
+                      if (lbError) setLbError(null);
+                    }}
+                    className="w-4 h-4 accent-sky-500 rounded cursor-pointer shrink-0"
+                  />
+                </label>
+
+                <label className="flex items-center justify-between gap-3 cursor-pointer pb-3 border-b border-slate-800/80">
+                  <div>
+                    <span className="block text-xs font-semibold text-white">
+                      Show Leaderboard to Signed-In Members
+                    </span>
+                    <span className="text-[11px] text-slate-400">
+                      When turned off, the Leaderboard menu item and standings view are hidden from
+                      member accounts (staff still keep access).
+                    </span>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={lbPrefs.show_to_members}
+                    onChange={(e) => {
+                      const checked = e.target.checked;
+                      setLbPrefs((prev) => ({ ...prev, show_to_members: checked }));
+                      if (lbSuccess) setLbSuccess(null);
+                      if (lbError) setLbError(null);
+                    }}
+                    className="w-4 h-4 accent-sky-500 rounded cursor-pointer shrink-0"
+                  />
+                </label>
+
+                <label className="flex items-center justify-between gap-3 cursor-pointer pb-1">
+                  <div>
+                    <span className="block text-xs font-semibold text-white">
+                      Show Leaderboard on Single-Use Member Links
+                    </span>
+                    <span className="text-[11px] text-slate-400">
+                      When turned off, one-time view-only portal links show only the member&apos;s
+                      profile and donation history.
+                    </span>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={lbPrefs.show_in_share_links}
+                    onChange={(e) => {
+                      const checked = e.target.checked;
+                      setLbPrefs((prev) => ({ ...prev, show_in_share_links: checked }));
+                      if (lbSuccess) setLbSuccess(null);
+                      if (lbError) setLbError(null);
+                    }}
+                    className="w-4 h-4 accent-sky-500 rounded cursor-pointer shrink-0"
+                  />
+                </label>
+
+                <div className="pt-2 border-t border-slate-800/80 flex flex-wrap items-center justify-between gap-3">
+                  <span className="text-[11px] text-slate-500">
+                    Members: {lbPrefs.show_to_members ? 'Visible' : 'Hidden'} &middot; Share Links:{' '}
+                    {lbPrefs.show_in_share_links ? 'Visible' : 'Hidden'}
+                  </span>
+                  <button
+                    type="submit"
+                    disabled={isSavingLbPrefs || isLoadingLbPrefs}
+                    className="bg-sky-600 hover:bg-sky-500 disabled:opacity-60 text-white font-semibold px-4 py-2 rounded-xl flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                  >
+                    {isSavingLbPrefs ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <Save className="w-3.5 h-3.5" />
+                    )}
+                    <span>
+                      {isSavingLbPrefs ? 'Saving...' : 'Save Leaderboard Settings'}
+                    </span>
+                  </button>
+                </div>
+              </form>
+            </div>
+          )}
         </div>
 
         {/* Plan B: Android SMS Gateway Configuration */}

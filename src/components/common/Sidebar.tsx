@@ -50,12 +50,17 @@ export const Sidebar: React.FC<SidebarProps> = ({
   isMobileOpen,
   onCloseMobile,
 }) => {
-  const { activeRole, isPlatformAdmin, churchPendingRequests } = useAuth();
+  const { activeRole, isPlatformAdmin, churchPendingRequests, leaderboardPreferences } = useAuth();
 
   const isStaff = activeRole === 'admin' || activeRole === 'accountant' || 'collector' === activeRole || isPlatformAdmin;
   const isAccountantOrAdmin = activeRole === 'admin' || activeRole === 'accountant' || isPlatformAdmin;
   const isAdmin = activeRole === 'admin' || isPlatformAdmin;
   const isMember = activeRole === 'member';
+  const showLeaderboardNav = !(
+    isMember &&
+    !isPlatformAdmin &&
+    !leaderboardPreferences.show_to_members
+  );
 
   const handleNav = (screen: ScreenId) => {
     onSelectScreen(screen);
@@ -154,13 +159,15 @@ export const Sidebar: React.FC<SidebarProps> = ({
           </div>
         </button>
 
-        {/* Leaderboard */}
-        <button onClick={() => handleNav('leaderboard')} className={navItemClass('leaderboard')}>
-          <div className="flex items-center gap-2.5">
-            <Trophy className="w-4 h-4" />
-            <span>Leaderboard</span>
-          </div>
-        </button>
+        {/* Leaderboard (hidden for members when turned off in Church Settings; staff always keep access) */}
+        {showLeaderboardNav && (
+          <button onClick={() => handleNav('leaderboard')} className={navItemClass('leaderboard')}>
+            <div className="flex items-center gap-2.5">
+              <Trophy className="w-4 h-4" />
+              <span>Leaderboard</span>
+            </div>
+          </button>
+        )}
 
         {/* Member Broadcast (Admin & Accountant) */}
         {isAccountantOrAdmin && (
@@ -215,14 +222,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
               </div>
             </button>
 
-            {isAdmin && (
-              <button onClick={() => handleNav('settings')} className={navItemClass('settings')}>
-                <div className="flex items-center gap-2.5">
-                  <Settings className="w-4 h-4" />
-                  <span>Church Settings</span>
-                </div>
-              </button>
-            )}
+            <button onClick={() => handleNav('settings')} className={navItemClass('settings')}>
+              <div className="flex items-center gap-2.5">
+                <Settings className="w-4 h-4" />
+                <span>Church Settings</span>
+              </div>
+            </button>
           </>
         )}
       </nav>

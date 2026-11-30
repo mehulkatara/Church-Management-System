@@ -2,13 +2,27 @@ import React, { createContext, useContext, useEffect, useState, useMemo, useCall
 import type { User, Session } from '@supabase/supabase-js';
 import { supabase, supabaseConfig, parseOAuthCallback, parseTokenString } from '../lib/supabase';
 import { fetchAllPages } from '../lib/supabase-pagination';
-import type { Church, Profile, ChurchAccess, AccessRequest, UserRole } from '../types/database';
+import type {
+  Church,
+  Profile,
+  ChurchAccess,
+  AccessRequest,
+  UserRole,
+  LeaderboardPreferences,
+} from '../types/database';
 import {
   getHighestChurchRole,
   extractChurchSlugFromPath,
   buildChurchPortalUrl,
   canSwitchActiveChurch,
+  DEFAULT_LEADERBOARD_PREFERENCES,
+  normalizeLeaderboardPreferences,
 } from '../lib/domain-logic';
+import {
+  getChurchLeaderboardPreferences,
+  LEADERBOARD_SETTINGS_KEY,
+  LEADERBOARD_PREFS_EVENT,
+} from '../lib/leaderboard-settings';
 import {
   DEFAULT_PREVIEW_CHURCHES,
   resolveActiveChurchBySlug,
@@ -33,11 +47,13 @@ interface AuthContextType {
   churchPendingRequests: AccessRequest[];
   userRequests: AccessRequest[];
   activeRequest: AccessRequest | null;
+  leaderboardPreferences: LeaderboardPreferences;
   googleProviderToken: string | null;
   isLoading: boolean;
   error: string | null;
   setActiveChurchId: (churchId: string) => void;
   updateScopedChurchInState: (church: Church) => void;
+  updateLeaderboardPreferencesInState: (prefs: LeaderboardPreferences) => void;
   clearScopedChurch: () => void;
   refreshUserData: () => Promise<void>;
   refreshPendingApprovals: () => Promise<void>;
@@ -87,6 +103,9 @@ export const AuthProvider: React.FC<{
   });
   const [userRequests, setUserRequests] = useState<AccessRequest[]>([]);
   const [churchPendingRequests, setChurchPendingRequests] = useState<AccessRequest[]>([]);
+  const [leaderboardPreferences, setLeaderboardPreferences] = useState<LeaderboardPreferences>({
+    ...DEFAULT_LEADERBOARD_PREFERENCES,
+  });
   const [googleProviderToken, setGoogleProviderToken] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
@@ -918,6 +937,94 @@ export const AuthProvider: React.FC<{
     };
   }, [activeChurch, canReviewAccessApprovals, refreshPendingApprovals]);
 
+  const updateLeaderboardPreferencesInState = useCallback(
+    (prefs: LeaderboardPreferences) => {
+      setLeaderboardPreferences(normalizeLeaderboardPreferences(prefs));
+    },
+    []
+  );
+
+  useEffect(() => {
+    const churchId = activeChurch?.id;
+    if (!churchId) {
+      setLeaderboardPreferences({ ...DEFAULT_LEADERBOARD_PREFERENCES });
+      return;
+    }
+
+    let cancelled = false;
+
+    const loadPrefs = async () => {
+      try {
+        const prefs = await getChurchLeaderboardPreferences(churchId);
+        if (!cancelled) {
+          setLeaderboardPreferences(prefs);
+        }
+      } catch {
+        if (!cancelled) {
+          setLeaderboardPreferences({ ...DEFAULT_LEADERBOARD_PREFERENCES });
+        }
+      }
+    };
+
+    void loadPrefs();
+
+    const handleLocalUpdate = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ churchId?: string; preferences?: LeaderboardPreferences }>)
+        ?.detail;
+      if (detail?.churchId === churchId && detail.preferences) {
+        setLeaderboardPreferences(normalizeLeaderboardPreferences(detail.preferences));
+      }
+    };
+
+    if (typeof window !== 'undefined') {
+      window.addEventListener(LEADERBOARD_PREFS_EVENT, handleLocalUpdate);
+    }
+
+    const storedPersona =
+      typeof window !== 'undefined'
+        ? window.sessionStorage.getItem('cms_preview_persona')
+        : null;
+
+    if (storedPersona || !supabase) {
+      return () => {
+        cancelled = true;
+        if (typeof window !== 'undefined') {
+          window.removeEventListener(LEADERBOARD_PREFS_EVENT, handleLocalUpdate);
+        }
+      };
+    }
+
+    const client = supabase;
+    const channel = client
+      .channel(`church-leaderboard-prefs-${churchId}`)
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'church_settings',
+          filter: `church_id=eq.${churchId}`,
+        },
+        (payload) => {
+          const record = (payload.new || payload.old) as
+            | { setting_key?: string; setting_value?: unknown }
+            | undefined;
+          if (!record || record.setting_key === LEADERBOARD_SETTINGS_KEY) {
+            void loadPrefs();
+          }
+        }
+      )
+      .subscribe();
+
+    return () => {
+      cancelled = true;
+      if (typeof window !== 'undefined') {
+        window.removeEventListener(LEADERBOARD_PREFS_EVENT, handleLocalUpdate);
+      }
+      void client.removeChannel(channel);
+    };
+  }, [activeChurch?.id]);
+
   const refreshUserData = async () => {
     if (user) {
       await fetchUserData(user);
@@ -1078,11 +1185,13 @@ export const AuthProvider: React.FC<{
         churchPendingRequests,
         userRequests,
         activeRequest,
+        leaderboardPreferences,
         googleProviderToken,
         isLoading,
         error,
         setActiveChurchId,
         updateScopedChurchInState,
+        updateLeaderboardPreferencesInState,
         clearScopedChurch,
         refreshUserData,
         refreshPendingApprovals,

@@ -1559,6 +1559,56 @@ test('UrlVanish response parser extracts safe HTTPS short links and rejects unsa
   assert.equal(unsafeJson.ok, false);
 });
 
+import {
+  DEFAULT_LEADERBOARD_PREFERENCES,
+  maskLeaderboardDonorName,
+  normalizeLeaderboardPreferences,
+} from './domain-logic';
 
+test('maskLeaderboardDonorName partially masks each word while handling whitespace, single words, and Unicode', () => {
+  assert.equal(maskLeaderboardDonorName('Rajan Kumar'), 'R*** K***');
+  assert.equal(maskLeaderboardDonorName('  rajan   kumar  thomas '), 'r*** k*** t***');
+  assert.equal(maskLeaderboardDonorName('Mary'), 'M***');
+  assert.equal(maskLeaderboardDonorName(''), 'M***');
+  assert.equal(maskLeaderboardDonorName(null), 'M***');
+  assert.equal(maskLeaderboardDonorName('કુમાર પટેલ'), 'કુ*** પ***');
+});
 
+test('normalizeLeaderboardPreferences enforces defaults and handles partial or invalid payloads', () => {
+  assert.deepEqual(normalizeLeaderboardPreferences(null), DEFAULT_LEADERBOARD_PREFERENCES);
+  assert.deepEqual(normalizeLeaderboardPreferences(undefined), DEFAULT_LEADERBOARD_PREFERENCES);
+  assert.deepEqual(normalizeLeaderboardPreferences([]), DEFAULT_LEADERBOARD_PREFERENCES);
 
+  assert.deepEqual(
+    normalizeLeaderboardPreferences({
+      mask_member_names: true,
+    }),
+    {
+      mask_member_names: true,
+      show_to_members: true,
+      show_in_share_links: true,
+    }
+  );
+
+  assert.deepEqual(
+    normalizeLeaderboardPreferences({
+      mask_member_names: true,
+      show_to_members: false,
+      show_in_share_links: false,
+    }),
+    {
+      mask_member_names: true,
+      show_to_members: false,
+      show_in_share_links: false,
+    }
+  );
+
+  assert.deepEqual(
+    normalizeLeaderboardPreferences({
+      mask_member_names: 'yes',
+      show_to_members: 0,
+      show_in_share_links: null,
+    }),
+    DEFAULT_LEADERBOARD_PREFERENCES
+  );
+});

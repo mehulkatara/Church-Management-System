@@ -3112,7 +3112,59 @@ export function parseUrlVanishResponse(rawText: string): {
   return { ok: false, error: 'UrlVanish returned an unexpected non-URL response.' };
 }
 
+export interface LeaderboardPreferences {
+  mask_member_names: boolean;
+  show_to_members: boolean;
+  show_in_share_links: boolean;
+}
 
+export const DEFAULT_LEADERBOARD_PREFERENCES: LeaderboardPreferences = {
+  mask_member_names: false,
+  show_to_members: true,
+  show_in_share_links: true,
+};
 
+/**
+ * Safely normalizes per-church leaderboard privacy & visibility settings from JSON/storage.
+ */
+export function normalizeLeaderboardPreferences(raw: unknown): LeaderboardPreferences {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return { ...DEFAULT_LEADERBOARD_PREFERENCES };
+  }
+  const obj = raw as Record<string, unknown>;
+  return {
+    mask_member_names:
+      typeof obj.mask_member_names === 'boolean'
+        ? obj.mask_member_names
+        : DEFAULT_LEADERBOARD_PREFERENCES.mask_member_names,
+    show_to_members:
+      typeof obj.show_to_members === 'boolean'
+        ? obj.show_to_members
+        : DEFAULT_LEADERBOARD_PREFERENCES.show_to_members,
+    show_in_share_links:
+      typeof obj.show_in_share_links === 'boolean'
+        ? obj.show_in_share_links
+        : DEFAULT_LEADERBOARD_PREFERENCES.show_in_share_links,
+  };
+}
 
+/**
+ * Masks a donor's full name for member/portal leaderboards using partial masking:
+ * preserves the first grapheme cluster of each word and replaces the remainder with '***'
+ * (e.g. "Rajan Kumar" -> "R*** K***", "Mary" -> "M***").
+ */
+export function maskLeaderboardDonorName(fullName: string | null | undefined): string {
+  const cleaned = (fullName || '').trim().replace(/\s+/g, ' ');
+  if (!cleaned) return 'M***';
 
+  const words = cleaned.split(' ').filter(Boolean);
+  if (words.length === 0) return 'M***';
+
+  return words
+    .map((word) => {
+      const clusters = splitIntoGraphemeClusters(word);
+      const first = clusters[0] || Array.from(word)[0] || 'M';
+      return `${first}***`;
+    })
+    .join(' ');
+}

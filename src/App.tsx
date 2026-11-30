@@ -60,10 +60,24 @@ const MainAppContent: React.FC<{
     scopedChurch,
     activeRequest,
     isPlatformAdmin,
+    activeRole,
+    leaderboardPreferences,
   } = useAuth();
   const [currentScreen, setCurrentScreen] = useState<ScreenId>('dashboard');
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const [isEditingProfile, setIsEditingProfile] = useState(false);
+
+  const canViewLeaderboard = !(
+    activeRole === 'member' &&
+    !isPlatformAdmin &&
+    !leaderboardPreferences.show_to_members
+  );
+
+  useEffect(() => {
+    if (!canViewLeaderboard && currentScreen === 'leaderboard') {
+      setCurrentScreen('dashboard');
+    }
+  }, [canViewLeaderboard, currentScreen]);
 
   if (publicRoute && !hasOAuthCallback()) {
     if (publicRoute === 'home') {
@@ -179,7 +193,7 @@ const MainAppContent: React.FC<{
               <option value="approvals">Access Approvals (Side-by-Side)</option>
               <option value="categories">Categories &amp; Accounts</option>
               <option value="reports">Financial Reports</option>
-              <option value="leaderboard">Leaderboard</option>
+              {canViewLeaderboard && <option value="leaderboard">Leaderboard</option>}
               <option value="broadcast">Member Broadcast</option>
               <option value="notifications">SMS Confirmations</option>
               <option value="audit">Audit History</option>

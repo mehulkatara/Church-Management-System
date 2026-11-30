@@ -45,7 +45,7 @@ import {
 } from 'lucide-react';
 
 export const MembersScreen: React.FC = () => {
-  const { activeChurch, activeRole, isPlatformAdmin } = useAuth();
+  const { activeChurch, activeRole, isPlatformAdmin, leaderboardPreferences } = useAuth();
 
   const [members, setMembers] = useState<Member[]>([]);
   const [villageOptions, setVillageOptions] = useState<string[]>([]);
@@ -1063,7 +1063,11 @@ export const MembersScreen: React.FC = () => {
               <div className="text-slate-400">
                 <span>View-only access without sign-in</span>
                 <span className="mx-1.5 text-slate-600">&middot;</span>
-                <span>Profile, donations &amp; leaderboard</span>
+                <span>
+                  {leaderboardPreferences.show_in_share_links
+                    ? 'Profile, donations & leaderboard'
+                    : 'Profile & donations'}
+                </span>
                 <span className="mx-1.5 text-slate-600">&middot;</span>
                 <span>Expires after opening once</span>
               </div>

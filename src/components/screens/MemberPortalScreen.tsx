@@ -61,9 +61,13 @@ export const MemberPortalScreen: React.FC<MemberPortalScreenProps> = ({
         // Default to current FY if member has donations or leaderboard entries in it,
         // otherwise select the latest Financial Year with records
         if (result.success) {
+          const lbFyInputs =
+            result.leaderboard_enabled !== false
+              ? (result.leaderboard_fys || []).map((f) => f.fy_code)
+              : [];
           const recordInputs = [
             ...(result.donations || []).map((d) => d.donation_date),
-            ...(result.leaderboard_fys || []).map((f) => f.fy_code),
+            ...lbFyInputs,
           ];
           const dynamicOptions = buildDynamicFinancialYearOptions(recordInputs);
           const defaultFy = resolveDefaultFinancialYear(dynamicOptions, recordInputs);
@@ -95,9 +99,13 @@ export const MemberPortalScreen: React.FC<MemberPortalScreenProps> = ({
   }, []);
 
   const fyOptions = useMemo(() => {
+    const lbFyInputs =
+      payload?.leaderboard_enabled !== false
+        ? (payload?.leaderboard_fys || []).map((lb) => lb.fy_code)
+        : [];
     const recordInputs = [
       ...(payload?.donations || []).map((d) => d.donation_date),
-      ...(payload?.leaderboard_fys || []).map((lb) => lb.fy_code),
+      ...lbFyInputs,
     ];
     return buildDynamicFinancialYearOptions(recordInputs);
   }, [payload]);
@@ -314,6 +322,8 @@ export const MemberPortalScreen: React.FC<MemberPortalScreenProps> = ({
 
   const { church, member } = payload;
   const isActive = member.membership_status === 'active';
+  const isLeaderboardEnabled = payload.leaderboard_enabled !== false;
+  const isLeaderboardMasked = Boolean(payload.leaderboard_names_masked);
 
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100 font-sans">
@@ -645,113 +655,116 @@ export const MemberPortalScreen: React.FC<MemberPortalScreenProps> = ({
           </div>
         </section>
 
-        {/* Section 3: Church Leaderboard */}
-        <section
-          aria-labelledby="portal-leaderboard-heading"
-          className="bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden"
-        >
-          <div className="p-6 border-b border-slate-800 space-y-4">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-              <div>
-                <h2
-                  id="portal-leaderboard-heading"
-                  className="text-lg font-bold text-white tracking-tight flex items-center gap-2"
-                >
-                  <Trophy className="w-4 h-4 text-amber-400" />
-                  <span>Church Leaderboard</span>
-                </h2>
-                <p className="text-xs text-slate-400 mt-0.5">
-                  FY {selectedFy} standings &middot; Active members only
-                </p>
+        {/* Section 3: Church Leaderboard (only rendered when enabled for single-use links) */}
+        {isLeaderboardEnabled && (
+          <section
+            aria-labelledby="portal-leaderboard-heading"
+            className="bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden"
+          >
+            <div className="p-6 border-b border-slate-800 space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <div>
+                  <h2
+                    id="portal-leaderboard-heading"
+                    className="text-lg font-bold text-white tracking-tight flex items-center gap-2"
+                  >
+                    <Trophy className="w-4 h-4 text-amber-400" />
+                    <span>Church Leaderboard</span>
+                  </h2>
+                  <p className="text-xs text-slate-400 mt-0.5">
+                    FY {selectedFy} standings &middot; Active members only
+                    {isLeaderboardMasked && ' · Peer names partially masked'}
+                  </p>
+                </div>
+              </div>
+
+              {/* Personal Standing Strip */}
+              <div className="bg-slate-950 border border-slate-800 rounded-xl px-4 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+                {activeLeaderboard.my_standing ? (
+                  <>
+                    <div className="space-y-0.5">
+                      <div className="text-slate-400">Your Standing in FY {selectedFy}</div>
+                      <div className="text-sm font-semibold text-white">
+                        {activeLeaderboard.my_standing.display_name}
+                        <span className="mx-1.5 text-slate-600">&middot;</span>
+                        <span className="font-mono text-sky-400">
+                          {activeLeaderboard.my_standing.display_member_number}
+                        </span>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-6">
+                      <div>
+                        <div className="text-slate-400">Rank</div>
+                        <div className="text-base font-bold font-mono tabular-nums text-amber-400">
+                          #{activeLeaderboard.my_standing.rank}
+                        </div>
+                      </div>
+                      <div className="text-right">
+                        <div className="text-slate-400">FY Total</div>
+                        <div className="text-base font-bold font-mono tabular-nums text-white">
+                          {formatINR(Number(activeLeaderboard.my_standing.total_amount))}
+                        </div>
+                      </div>
+                    </div>
+                  </>
+                ) : (
+                  <div className="text-slate-400">
+                    No ranked donations recorded under your membership for FY {selectedFy}.
+                  </div>
+                )}
               </div>
             </div>
 
-            {/* Personal Standing Strip */}
-            <div className="bg-slate-950 border border-slate-800 rounded-xl px-4 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
-              {activeLeaderboard.my_standing ? (
-                <>
-                  <div className="space-y-0.5">
-                    <div className="text-slate-400">Your Standing in FY {selectedFy}</div>
-                    <div className="text-sm font-semibold text-white">
-                      {activeLeaderboard.my_standing.display_name}
-                      <span className="mx-1.5 text-slate-600">&middot;</span>
-                      <span className="font-mono text-sky-400">
-                        {activeLeaderboard.my_standing.display_member_number}
-                      </span>
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-6">
-                    <div>
-                      <div className="text-slate-400">Rank</div>
-                      <div className="text-base font-bold font-mono tabular-nums text-amber-400">
-                        #{activeLeaderboard.my_standing.rank}
-                      </div>
-                    </div>
-                    <div className="text-right">
-                      <div className="text-slate-400">FY Total</div>
-                      <div className="text-base font-bold font-mono tabular-nums text-white">
-                        {formatINR(Number(activeLeaderboard.my_standing.total_amount))}
-                      </div>
-                    </div>
-                  </div>
-                </>
-              ) : (
-                <div className="text-slate-400">
-                  No ranked donations recorded under your membership for FY {selectedFy}.
+            <div className="overflow-x-auto">
+              {activeLeaderboard.top_10.length === 0 ? (
+                <div className="p-10 text-center text-sm text-slate-400">
+                  No leaderboard contributions recorded for FY {selectedFy}.
                 </div>
+              ) : (
+                <table className="w-full text-left text-xs border-collapse">
+                  <thead>
+                    <tr className="border-b border-slate-800 bg-slate-950/60 text-slate-400 font-medium">
+                      <th className="py-3 px-4 w-20">Rank</th>
+                      <th className="py-3 px-4">Member</th>
+                      <th className="py-3 px-4">Member #</th>
+                      <th className="py-3 px-4 text-right">FY Giving Total</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-800/60 text-slate-300">
+                    {activeLeaderboard.top_10.map((entry, idx) => (
+                      <tr
+                        key={`${entry.rank}-${idx}`}
+                        className={
+                          entry.is_self
+                            ? 'bg-sky-500/10 text-white'
+                            : 'hover:bg-slate-800/30 transition-colors'
+                        }
+                      >
+                        <td className="py-3.5 px-4 font-mono tabular-nums font-bold text-amber-400">
+                          #{entry.rank}
+                        </td>
+                        <td className="py-3.5 px-4">
+                          <span className="font-medium text-white">{entry.display_name}</span>
+                          {entry.is_self && (
+                            <span className="text-sky-400 font-medium">
+                              <span className="mx-1.5 text-slate-600">&middot;</span>You
+                            </span>
+                          )}
+                        </td>
+                        <td className="py-3.5 px-4 font-mono tabular-nums text-slate-400">
+                          {entry.display_member_number}
+                        </td>
+                        <td className="py-3.5 px-4 text-right font-mono tabular-nums font-semibold text-white">
+                          {formatINR(Number(entry.total_amount))}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
               )}
             </div>
-          </div>
-
-          <div className="overflow-x-auto">
-            {activeLeaderboard.top_10.length === 0 ? (
-              <div className="p-10 text-center text-sm text-slate-400">
-                No leaderboard contributions recorded for FY {selectedFy}.
-              </div>
-            ) : (
-              <table className="w-full text-left text-xs border-collapse">
-                <thead>
-                  <tr className="border-b border-slate-800 bg-slate-950/60 text-slate-400 font-medium">
-                    <th className="py-3 px-4 w-20">Rank</th>
-                    <th className="py-3 px-4">Member</th>
-                    <th className="py-3 px-4">Member #</th>
-                    <th className="py-3 px-4 text-right">FY Giving Total</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-800/60 text-slate-300">
-                  {activeLeaderboard.top_10.map((entry, idx) => (
-                    <tr
-                      key={`${entry.rank}-${idx}`}
-                      className={
-                        entry.is_self
-                          ? 'bg-sky-500/10 text-white'
-                          : 'hover:bg-slate-800/30 transition-colors'
-                      }
-                    >
-                      <td className="py-3.5 px-4 font-mono tabular-nums font-bold text-amber-400">
-                        #{entry.rank}
-                      </td>
-                      <td className="py-3.5 px-4">
-                        <span className="font-medium text-white">{entry.display_name}</span>
-                        {entry.is_self && (
-                          <span className="text-sky-400 font-medium">
-                            <span className="mx-1.5 text-slate-600">&middot;</span>You
-                          </span>
-                        )}
-                      </td>
-                      <td className="py-3.5 px-4 font-mono tabular-nums text-slate-400">
-                        {entry.display_member_number}
-                      </td>
-                      <td className="py-3.5 px-4 text-right font-mono tabular-nums font-semibold text-white">
-                        {formatINR(Number(entry.total_amount))}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            )}
-          </div>
-        </section>
+          </section>
+        )}
       </main>
     </div>
   );

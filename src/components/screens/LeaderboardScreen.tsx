@@ -1,41 +1,51 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { useAuth } from '../../context/AuthContext';
-import { supabase } from '../../lib/supabase';
-import { fetchAllPages } from '../../lib/supabase-pagination';
-import { discoverDonationFinancialYearInputs } from '../../lib/financial-year-discovery';
+import { supabase, supabaseConfig } from '../../lib/supabase';
+import { fetchChurchLeaderboardData } from '../../lib/leaderboard-settings';
 import {
   calculateRankings,
   formatINR,
   getFinancialYear,
   buildDynamicFinancialYearOptions,
   resolveActiveFinancialYearSelection,
+  maskLeaderboardDonorName,
   DonorRankingInput,
   DonorRankedOutput,
 } from '../../lib/domain-logic';
-import { Trophy, Sparkles } from 'lucide-react';
+import { Trophy, Sparkles, EyeOff, Lock } from 'lucide-react';
 
-interface LeaderboardDonationRow {
-  amount: number | string;
-  donation_date: string;
-  member_id: string;
-  member:
-    | {
-        id: string;
-        full_name: string;
-        member_number: string;
-        membership_status: string;
-      }
-    | Array<{
-        id: string;
-        full_name: string;
-        member_number: string;
-        membership_status: string;
-      }>
-    | null;
-}
+const PREVIEW_SAMPLE_DONORS: DonorRankingInput[] = [
+  {
+    memberId: 'preview-m-1',
+    memberName: 'Samuel Jayakumar',
+    memberNumber: 'GBC-CHN-3',
+    totalAmount: 14500,
+    isActive: true,
+  },
+  {
+    memberId: 'u-member-002',
+    memberName: 'David Paul',
+    memberNumber: 'GBC-CHN-2',
+    totalAmount: 7500,
+    isActive: true,
+  },
+  {
+    memberId: 'preview-m-3',
+    memberName: 'Grace Hannah',
+    memberNumber: 'GBC-CHN-1',
+    totalAmount: 5200,
+    isActive: true,
+  },
+];
 
 export const LeaderboardScreen: React.FC = () => {
-  const { activeChurch, user } = useAuth();
+  const {
+    activeChurch,
+    activeRole,
+    isPlatformAdmin,
+    user,
+    leaderboardPreferences,
+  } = useAuth();
 
   const [discoveredFyInputs, setDiscoveredFyInputs] = useState<string[]>([]);
   const fyOptions = useMemo(
@@ -46,7 +56,16 @@ export const LeaderboardScreen: React.FC = () => {
   const hasUserSelectedFyRef = useRef(false);
   const [rankings, setRankings] = useState<DonorRankedOutput[]>([]);
   const [currentMemberId, setCurrentMemberId] = useState<string | null>(null);
+  const [serverIsHidden, setServerIsHidden] = useState(false);
+  const [serverNamesMasked, setServerNamesMasked] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
+
+  const isStaff =
+    isPlatformAdmin ||
+    activeRole === 'admin' ||
+    activeRole === 'accountant' ||
+    activeRole === 'collector';
 
   const currentFyInfo = fyOptions.find((f) => f.fyCode === selectedFy) || fyOptions[0];
 
@@ -54,114 +73,130 @@ export const LeaderboardScreen: React.FC = () => {
     hasUserSelectedFyRef.current = false;
     setSelectedFy(getFinancialYear(new Date()).fyCode);
     setDiscoveredFyInputs([]);
+    setServerIsHidden(false);
+    setServerNamesMasked(false);
+    setLoadError(null);
   }, [activeChurch?.id]);
 
   useEffect(() => {
-    if (!supabase || !activeChurch) {
-      setDiscoveredFyInputs([]);
+    if (!activeChurch) {
+      setRankings([]);
+      setIsLoading(false);
       return;
     }
 
-    const client = supabase;
+    const storedPersona =
+      typeof window !== 'undefined'
+        ? window.sessionStorage.getItem('cms_preview_persona')
+        : null;
+    const isPreviewMode = !supabaseConfig.isConfigured || !supabase || Boolean(storedPersona);
+
+    if (isPreviewMode) {
+      setIsLoading(false);
+      setLoadError(null);
+      const hiddenForMember = !isStaff && !leaderboardPreferences.show_to_members;
+      setServerIsHidden(hiddenForMember);
+      const applyPreviewMask = !isStaff && leaderboardPreferences.mask_member_names;
+      setServerNamesMasked(applyPreviewMask);
+
+      const previewSelfId = activeRole === 'member' ? 'u-member-002' : null;
+      setCurrentMemberId(previewSelfId);
+
+      if (hiddenForMember) {
+        setRankings([]);
+        return;
+      }
+
+      const computed = calculateRankings(PREVIEW_SAMPLE_DONORS).map((entry) => ({
+        ...entry,
+        memberName:
+          applyPreviewMask && entry.memberId !== previewSelfId
+            ? maskLeaderboardDonorName(entry.memberName)
+            : entry.memberName,
+      }));
+      setRankings(computed);
+      return;
+    }
+
     let cancelled = false;
 
-    const discoverLeaderboardFys = async () => {
+    const loadLeaderboard = async () => {
+      setIsLoading(true);
+      setLoadError(null);
       try {
-        const fys = await discoverDonationFinancialYearInputs(client, activeChurch.id, {
-          includeCancelled: false,
+        const result = await fetchChurchLeaderboardData({
+          churchId: activeChurch.id,
+          startDate: currentFyInfo.startDate,
+          endDate: currentFyInfo.endDate,
         });
         if (cancelled) return;
-        setDiscoveredFyInputs(fys);
-        const nextOptions = buildDynamicFinancialYearOptions(fys);
-        setSelectedFy((prev) =>
-          resolveActiveFinancialYearSelection({
-            currentSelection: prev,
-            hasUserSelected: hasUserSelectedFyRef.current,
-            fyOptions: nextOptions,
-            discoveredFyInputs: fys,
-          })
+
+        setServerIsHidden(result.isHidden);
+        setServerNamesMasked(result.namesMasked);
+        setCurrentMemberId(result.currentMemberId);
+        setRankings(result.rankings);
+
+        if (result.availableFys.length > 0) {
+          setDiscoveredFyInputs(result.availableFys);
+          const nextOptions = buildDynamicFinancialYearOptions(result.availableFys);
+          setSelectedFy((prev) =>
+            resolveActiveFinancialYearSelection({
+              currentSelection: prev,
+              hasUserSelected: hasUserSelectedFyRef.current,
+              fyOptions: nextOptions,
+              discoveredFyInputs: result.availableFys,
+            })
+          );
+        }
+      } catch (err: unknown) {
+        if (cancelled) return;
+        console.error('Error loading leaderboard:', err);
+        setLoadError(
+          err instanceof Error ? err.message : 'Unable to load church leaderboard.'
         );
-      } catch (err) {
-        console.error('Error discovering leaderboard financial years:', err);
+        setRankings([]);
+      } finally {
+        if (!cancelled) setIsLoading(false);
       }
     };
 
-    void discoverLeaderboardFys();
+    void loadLeaderboard();
     return () => {
       cancelled = true;
     };
-  }, [activeChurch]);
+  }, [
+    activeChurch,
+    activeRole,
+    isStaff,
+    user?.id,
+    currentFyInfo.startDate,
+    currentFyInfo.endDate,
+    leaderboardPreferences.mask_member_names,
+    leaderboardPreferences.show_to_members,
+  ]);
 
-  useEffect(() => {
-    if (!supabase || !activeChurch) return;
+  const isMemberViewHidden =
+    !isStaff && (serverIsHidden || !leaderboardPreferences.show_to_members);
 
-    const fetchLeaderboard = async () => {
-      setIsLoading(true);
-      try {
-        // 1. If logged in as member, find own member_id
-        if (user) {
-          const { data: link } = await supabase
-            .from('member_account_links')
-            .select('member_id')
-            .eq('church_id', activeChurch.id)
-            .eq('user_id', user.id)
-            .maybeSingle();
-
-          if (link) setCurrentMemberId(link.member_id);
-        }
-
-        // 2. Fetch all valid non-deleted donations for this church in this FY (paginated)
-        const client = supabase;
-        const donations = await fetchAllPages<LeaderboardDonationRow>((from, to) =>
-          client
-            .from('donations')
-            .select(`
-              amount,
-              donation_date,
-              member_id,
-              member:members(id, full_name, member_number, membership_status)
-            `)
-            .eq('church_id', activeChurch.id)
-            .is('deleted_at', null)
-            .gte('donation_date', currentFyInfo.startDate)
-            .lte('donation_date', currentFyInfo.endDate)
-            .order('donation_date', { ascending: false })
-            .order('id', { ascending: true })
-            .range(from, to)
-        );
-
-        // Group by member
-        const memberTotalsMap = new Map<string, DonorRankingInput>();
-
-        for (const d of donations) {
-          const rawMember = d.member;
-          const m = Array.isArray(rawMember) ? rawMember[0] || null : rawMember;
-          if (!m || m.membership_status !== 'active') continue;
-
-          const existing = memberTotalsMap.get(m.id) || {
-            memberId: m.id,
-            memberName: m.full_name,
-            memberNumber: m.member_number,
-            totalAmount: 0,
-            isActive: true,
-          };
-
-          existing.totalAmount += Number(d.amount);
-          memberTotalsMap.set(m.id, existing);
-        }
-
-        // Compute competition ranking (1, 2, 2, 4) across active members only
-        const computed = calculateRankings(Array.from(memberTotalsMap.values()));
-        setRankings(computed);
-      } catch (err) {
-        console.error('Error calculating leaderboard:', err);
-      } finally {
-        setIsLoading(false);
-      }
-    };
-
-    fetchLeaderboard();
-  }, [activeChurch, selectedFy, user, currentFyInfo.startDate, currentFyInfo.endDate]);
+  if (isMemberViewHidden) {
+    return (
+      <div className="max-w-3xl mx-auto space-y-6">
+        <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 sm:p-8 space-y-3">
+          <div className="w-11 h-11 rounded-xl bg-slate-950 border border-slate-800 flex items-center justify-center text-slate-400">
+            <EyeOff className="w-5 h-5" />
+          </div>
+          <h1 className="text-lg font-bold text-white tracking-tight">
+            Leaderboard Currently Hidden
+          </h1>
+          <p className="text-xs text-slate-400 leading-relaxed">
+            <strong className="text-slate-200">{activeChurch?.name}</strong> has turned off the
+            member leaderboard in Church Settings. Your personal donation statements and receipts
+            remain available under <strong className="text-slate-200">My Statements</strong>.
+          </p>
+        </div>
+      </div>
+    );
+  }
 
   const top10 = rankings.slice(0, 10);
   const currentMemberRankObj = currentMemberId
@@ -206,9 +241,22 @@ export const LeaderboardScreen: React.FC = () => {
             <Trophy className="w-5 h-5 text-amber-400" />
             <span>Church Giving Leaderboard</span>
           </h1>
-          <p className="text-xs text-slate-400">
+          <p className="text-xs text-slate-400 mt-0.5">
             Church: <strong className="text-slate-200">{activeChurch?.name}</strong> &bull;{' '}
             <span className="font-mono">{currentFyInfo.label}</span>
+            {isStaff && (leaderboardPreferences.mask_member_names || !leaderboardPreferences.show_to_members) && (
+              <>
+                {' '}
+                &bull;{' '}
+                <span className="text-sky-300">
+                  Staff view (
+                  {!leaderboardPreferences.show_to_members
+                    ? 'hidden from members'
+                    : 'member view names masked'}
+                  )
+                </span>
+              </>
+            )}
           </p>
         </div>
 
@@ -229,6 +277,17 @@ export const LeaderboardScreen: React.FC = () => {
           ))}
         </select>
       </div>
+
+      {/* Member Privacy Notice when peer names are masked */}
+      {!isStaff && (serverNamesMasked || leaderboardPreferences.mask_member_names) && (
+        <div className="bg-slate-900 border border-slate-800 rounded-xl px-4 py-2.5 text-[11px] text-slate-400 flex items-center gap-2">
+          <Lock className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+          <span>
+            Other congregation member names are partially masked (e.g.{' '}
+            <span className="font-mono text-slate-200">R*** K***</span>) for privacy.
+          </span>
+        </div>
+      )}
 
       {/* Current User's Personal Rank Card */}
       <div className="bg-gradient-to-r from-sky-950/40 via-slate-900 to-slate-900 border border-sky-500/30 rounded-2xl p-5 shadow-xl flex items-center justify-between">
@@ -278,6 +337,8 @@ export const LeaderboardScreen: React.FC = () => {
         <div className="divide-y divide-slate-800/60 text-xs">
           {isLoading ? (
             <div className="py-8 text-center text-slate-500">Calculating rankings...</div>
+          ) : loadError ? (
+            <div className="py-8 text-center text-red-400">{loadError}</div>
           ) : top10.length === 0 ? (
             <div className="py-8 text-center text-slate-500">
               No active member donations recorded for {currentFyInfo.label} yet.
