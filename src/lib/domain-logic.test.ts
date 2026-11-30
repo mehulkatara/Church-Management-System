@@ -237,6 +237,14 @@ test('Role permission checks align with specifications', () => {
   assert.equal(checkRolePermission('member', 'view_all_church_donations').allowed, false);
   assert.equal(checkRolePermission('member', 'view_own_donations_only').allowed, true);
   assert.equal(checkRolePermission('member', 'edit_gender').allowed, true);
+
+  // Church Administration Settings are strictly Admin-only (Platform Admin & Church Admin)
+  assert.equal(checkRolePermission('platform_admin', 'configure_church_settings').allowed, true);
+  assert.equal(checkRolePermission('admin', 'configure_church_settings').allowed, true);
+  assert.equal(checkRolePermission('accountant', 'configure_church_settings').allowed, false);
+  assert.equal(checkRolePermission('collector', 'configure_church_settings').allowed, false);
+  assert.equal(checkRolePermission('member', 'configure_church_settings').allowed, false);
+  assert.equal(checkRolePermission('none', 'configure_church_settings').allowed, false);
 });
 
 test('Gender validation preserves null vs prefer_not_to_say', () => {

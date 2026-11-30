@@ -916,10 +916,17 @@ CREATE POLICY "Platform admins can manage churches"
     WITH CHECK (public.is_platform_admin(auth.uid()));
 
 DROP POLICY IF EXISTS "Church admins and accountants can update church settings" ON public.churches;
-CREATE POLICY "Church admins and accountants can update church settings"
+DROP POLICY IF EXISTS "Church admins can update church settings" ON public.churches;
+CREATE POLICY "Church admins can update church settings"
     ON public.churches FOR UPDATE
-    USING (public.get_auth_church_role(id, auth.uid()) IN ('admin', 'accountant'))
-    WITH CHECK (public.get_auth_church_role(id, auth.uid()) IN ('admin', 'accountant'));
+    USING (
+        public.is_platform_admin(auth.uid())
+        OR public.get_auth_church_role(id, auth.uid()) = 'admin'
+    )
+    WITH CHECK (
+        public.is_platform_admin(auth.uid())
+        OR public.get_auth_church_role(id, auth.uid()) = 'admin'
+    );
 
 -- 4. CHURCH ACCESS RLS
 DROP POLICY IF EXISTS "Users can view their own church access assignments" ON public.church_access;
@@ -1102,23 +1109,25 @@ CREATE POLICY "Church members and staff can view church settings"
     );
 
 DROP POLICY IF EXISTS "Church admins and accountants can insert church settings" ON public.church_settings;
-CREATE POLICY "Church admins and accountants can insert church settings"
+DROP POLICY IF EXISTS "Church admins can insert church settings" ON public.church_settings;
+CREATE POLICY "Church admins can insert church settings"
     ON public.church_settings FOR INSERT
     WITH CHECK (
         public.is_platform_admin(auth.uid())
-        OR public.get_auth_church_role(church_id, auth.uid()) IN ('admin', 'accountant')
+        OR public.get_auth_church_role(church_id, auth.uid()) = 'admin'
     );
 
 DROP POLICY IF EXISTS "Church admins and accountants can update church settings" ON public.church_settings;
-CREATE POLICY "Church admins and accountants can update church settings"
+DROP POLICY IF EXISTS "Church admins can update church settings" ON public.church_settings;
+CREATE POLICY "Church admins can update church settings"
     ON public.church_settings FOR UPDATE
     USING (
         public.is_platform_admin(auth.uid())
-        OR public.get_auth_church_role(church_id, auth.uid()) IN ('admin', 'accountant')
+        OR public.get_auth_church_role(church_id, auth.uid()) = 'admin'
     )
     WITH CHECK (
         public.is_platform_admin(auth.uid())
-        OR public.get_auth_church_role(church_id, auth.uid()) IN ('admin', 'accountant')
+        OR public.get_auth_church_role(church_id, auth.uid()) = 'admin'
     );
 
 -- 14. NOTIFICATIONS RLS
@@ -3626,8 +3635,8 @@ BEGIN
 
     IF NOT public.is_platform_admin(v_actor_id) THEN
         v_role := public.get_auth_church_role(p_church_id, v_actor_id);
-        IF v_role IS NULL OR v_role NOT IN ('admin', 'accountant') THEN
-            RAISE EXCEPTION 'Only Church Admins or Accountants can configure SMS Gateway settings.';
+        IF v_role IS NULL OR v_role <> 'admin' THEN
+            RAISE EXCEPTION 'Only Church Admins or Platform Admins can configure SMS Gateway settings.';
         END IF;
     END IF;
 
@@ -4847,8 +4856,8 @@ BEGIN
 
     IF NOT public.is_platform_admin(v_actor_id) THEN
         v_role := public.get_auth_church_role(p_church_id, v_actor_id);
-        IF v_role IS NULL OR v_role NOT IN ('admin', 'accountant') THEN
-            RAISE EXCEPTION 'Only Church Admins, Platform Admins, and Accountants can configure leaderboard settings.';
+        IF v_role IS NULL OR v_role <> 'admin' THEN
+            RAISE EXCEPTION 'Only Church Admins or Platform Admins can configure leaderboard settings.';
         END IF;
     END IF;
 

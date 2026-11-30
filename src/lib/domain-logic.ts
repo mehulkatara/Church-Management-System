@@ -426,7 +426,8 @@ export type PermittedAction =
   | 'view_all_church_donations' // Admin, Accountant, Collector
   | 'view_own_donations_only' // Member
   | 'manage_member_share_links' // Admin, Accountant, Collector
-  | 'send_broadcast_sms'; // Admin, Platform Admin, Accountant
+  | 'send_broadcast_sms' // Admin, Platform Admin, Accountant
+  | 'configure_church_settings'; // Platform Admin & Church Admin only
 
 export function checkRolePermission(
   role: UserRole | 'none',
@@ -442,6 +443,15 @@ export function checkRolePermission(
       return role === 'platform_admin' || role === 'admin'
         ? { allowed: true }
         : { allowed: false, reason: 'Requires Admin privileges.' };
+
+    case 'configure_church_settings':
+      return role === 'platform_admin' || role === 'admin'
+        ? { allowed: true }
+        : {
+            allowed: false,
+            reason:
+              'Only Church Admins and Platform Admins can access Church Administration Settings.',
+          };
 
     case 'assign_collector_role':
       return role === 'platform_admin' || role === 'admin' || role === 'accountant'

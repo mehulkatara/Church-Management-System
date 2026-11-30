@@ -222,12 +222,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
               </div>
             </button>
 
-            <button onClick={() => handleNav('settings')} className={navItemClass('settings')}>
-              <div className="flex items-center gap-2.5">
-                <Settings className="w-4 h-4" />
-                <span>Church Settings</span>
-              </div>
-            </button>
+            {isAdmin && (
+              <button onClick={() => handleNav('settings')} className={navItemClass('settings')}>
+                <div className="flex items-center gap-2.5">
+                  <Settings className="w-4 h-4" />
+                  <span>Church Settings</span>
+                </div>
+              </button>
+            )}
           </>
         )}
       </nav>

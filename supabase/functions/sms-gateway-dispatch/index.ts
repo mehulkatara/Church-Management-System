@@ -432,7 +432,7 @@ Deno.serve(async (req) => {
 
       if (!gateway || !gateway.enabled || !gateway.username || !gateway.password) {
         const msg = !gateway
-          ? 'Android SMS Gateway is not configured for this church yet. Ask Admin or Accountant to configure it in Settings.'
+          ? 'Android SMS Gateway is not configured for this church yet. Ask a Church Admin or Platform Admin to configure it in Settings.'
           : 'Automatic SMS delivery is currently disabled in Church Settings.';
 
         await serviceClient
@@ -735,10 +735,10 @@ Deno.serve(async (req) => {
       }
 
       const { isPlatformAdmin, role } = await getCallerChurchRoles(serviceClient, user.id, churchId);
-      if (!isPlatformAdmin && !['admin', 'accountant'].includes(role || '')) {
+      if (!isPlatformAdmin && role !== 'admin') {
         return jsonResponse(
           req,
-          { error: 'Only Church Admins or Accountants can send test SMS messages.' },
+          { error: 'Only Church Admins or Platform Admins can send test SMS messages.' },
           403
         );
       }

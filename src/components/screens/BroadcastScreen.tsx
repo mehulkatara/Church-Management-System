@@ -333,8 +333,12 @@ export const BroadcastScreen: React.FC<BroadcastScreenProps> = ({ onNavigate }) 
     }
 
     if (!isPreviewMode && (!gatewayStatus?.configured || !gatewayStatus.enabled)) {
+      const canOpenSettings =
+        effectiveRole === 'admin' || effectiveRole === 'platform_admin';
       setFormError(
-        'Android SMS Gateway is not enabled for this church. Configure or enable it under Church Settings -> SMS Delivery first.'
+        canOpenSettings
+          ? 'Android SMS Gateway is not enabled for this church. Configure or enable it under Church Settings -> SMS Delivery first.'
+          : 'Android SMS Gateway is not enabled for this church. Ask a Church Admin or Platform Admin to configure or enable it in Church Settings.'
       );
       return;
     }
@@ -473,7 +477,9 @@ export const BroadcastScreen: React.FC<BroadcastScreenProps> = ({ onNavigate }) 
                   : 'Android SMS Gateway Not Configured'}
               </strong>
               <span className="text-amber-200/80">
-                Enable and save your Cloud Server credentials in Church Settings &rarr; SMS Delivery before sending live broadcasts.
+                {effectiveRole === 'admin' || effectiveRole === 'platform_admin'
+                  ? 'Enable and save your Cloud Server credentials in Church Settings \u2192 SMS Delivery before sending live broadcasts.'
+                  : 'Ask a Church Admin or Platform Admin to enable and save Cloud Server credentials in Church Settings \u2192 SMS Delivery before sending live broadcasts.'}
               </span>
             </div>
           </div>

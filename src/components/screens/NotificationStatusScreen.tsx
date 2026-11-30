@@ -19,7 +19,8 @@ import {
 } from 'lucide-react';
 
 export const NotificationStatusScreen: React.FC = () => {
-  const { activeChurch } = useAuth();
+  const { activeChurch, activeRole, isPlatformAdmin } = useAuth();
+  const canConfigureSettings = isPlatformAdmin || activeRole === 'admin';
 
   const [gatewayStatus, setGatewayStatus] = useState<AndroidSmsGatewayStatus | null>(null);
   const [jobs, setJobs] = useState<NotificationJob[]>([]);
@@ -198,8 +199,19 @@ export const NotificationStatusScreen: React.FC = () => {
           <div className="p-3.5 bg-amber-500/10 border border-amber-500/20 rounded-xl text-xs text-amber-300 flex items-center gap-2.5">
             <AlertTriangle className="w-4 h-4 shrink-0 text-amber-400" />
             <span>
-              <strong>Setup Required:</strong> Configure your Cloud Server username and password from
-              the Android SMS Gateway app under <strong>Settings &rarr; SMS Delivery</strong>.
+              <strong>Setup Required:</strong>{' '}
+              {canConfigureSettings ? (
+                <>
+                  Configure your Cloud Server username and password from the Android SMS Gateway app
+                  under <strong>Church Settings &rarr; SMS Delivery</strong>.
+                </>
+              ) : (
+                <>
+                  Ask a Church Admin or Platform Admin to configure your Cloud Server credentials
+                  from the Android SMS Gateway app under{' '}
+                  <strong>Church Settings &rarr; SMS Delivery</strong>.
+                </>
+              )}
             </span>
           </div>
         )}

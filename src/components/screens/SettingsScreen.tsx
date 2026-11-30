@@ -55,6 +55,7 @@ import {
   KeyRound,
   Trash2,
   Trophy,
+  ShieldAlert,
 } from 'lucide-react';
 
 export const SettingsScreen: React.FC = () => {
@@ -74,7 +75,7 @@ export const SettingsScreen: React.FC = () => {
   const [slugError, setSlugError] = useState<string | null>(null);
   const [copiedLink, setCopiedLink] = useState(false);
 
-  // Leaderboard Privacy & Visibility State (Platform Admin, Church Admin, & Accountant)
+  // Leaderboard Privacy & Visibility State (Platform Admin & Church Admin only)
   const [lbPrefs, setLbPrefs] = useState<LeaderboardPreferences>({
     ...DEFAULT_LEADERBOARD_PREFERENCES,
   });
@@ -115,11 +116,9 @@ export const SettingsScreen: React.FC = () => {
     setSlugError(null);
   }, [activeChurch?.id, activeChurch?.slug]);
 
-  const canEditChurchSettings =
-    isPlatformAdmin || activeRole === 'admin' || activeRole === 'accountant';
-  const canConfigureUrlShortener = isPlatformAdmin || activeRole === 'admin';
-  const canViewSmsStatus =
-    canEditChurchSettings || activeRole === 'collector';
+  const canEditChurchSettings = isPlatformAdmin || activeRole === 'admin';
+  const canConfigureUrlShortener = canEditChurchSettings;
+  const canViewSmsStatus = canEditChurchSettings;
 
   useEffect(() => {
     if (!activeChurch?.id || !canViewSmsStatus) {
@@ -476,6 +475,22 @@ export const SettingsScreen: React.FC = () => {
     }
   };
 
+  if (!canEditChurchSettings) {
+    return (
+      <div className="max-w-xl mx-auto bg-slate-900 border border-slate-800 rounded-3xl p-8 text-center space-y-3 shadow-2xl">
+        <div className="w-12 h-12 rounded-2xl bg-amber-500/10 border border-amber-500/20 text-amber-400 flex items-center justify-center mx-auto">
+          <ShieldAlert className="w-6 h-6" />
+        </div>
+        <h1 className="text-lg font-bold text-white">Admin Access Required</h1>
+        <p className="text-xs text-slate-400 leading-relaxed">
+          Church Administration Settings are restricted to{' '}
+          <strong className="text-slate-200">Church Admins</strong> and{' '}
+          <strong className="text-slate-200">Platform Admins</strong>.
+        </p>
+      </div>
+    );
+  }
+
   return (
     <div className="max-w-2xl mx-auto space-y-6">
       <div>
@@ -610,7 +625,7 @@ export const SettingsScreen: React.FC = () => {
           </div>
         </div>
 
-        {/* Leaderboard Privacy & Visibility (Admin & Accountant) */}
+        {/* Leaderboard Privacy & Visibility (Admin only) */}
         <div className="pt-4 border-t border-slate-800 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2 text-white font-semibold">
@@ -634,8 +649,8 @@ export const SettingsScreen: React.FC = () => {
 
           {!canEditChurchSettings ? (
             <div className="p-3 bg-slate-950 rounded-xl border border-slate-800 text-[11px] text-slate-400">
-              Only Church Admins, Platform Admins, and Accountants can update leaderboard visibility
-              and name masking preferences.
+              Only Church Admins and Platform Admins can update leaderboard visibility and name
+              masking preferences.
             </div>
           ) : (
             <div className="space-y-4">
@@ -789,7 +804,7 @@ export const SettingsScreen: React.FC = () => {
 
           {!canViewSmsStatus ? (
             <div className="p-3 bg-slate-950 rounded-xl border border-slate-800 text-[11px] text-slate-400">
-              Automatic receipt SMS is managed by your church Admin or Accountant.
+              Automatic receipt SMS is managed by your Church Admin or Platform Admin.
             </div>
           ) : !canEditChurchSettings ? (
             <div className="p-3.5 bg-slate-950 rounded-xl border border-slate-800 space-y-1.5 text-[11px]">
@@ -805,7 +820,7 @@ export const SettingsScreen: React.FC = () => {
                   {gwStatus?.configured && gwStatus.enabled
                     ? 'Enabled on donation save'
                     : gwStatus?.configured
-                    ? 'Paused by Admin/Accountant'
+                    ? 'Paused by Admin'
                     : 'Not configured yet'}
                 </span>
               </div>

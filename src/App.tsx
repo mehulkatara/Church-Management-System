@@ -73,11 +73,19 @@ const MainAppContent: React.FC<{
     !leaderboardPreferences.show_to_members
   );
 
+  const canAccessChurchSettings = isPlatformAdmin || activeRole === 'admin';
+
   useEffect(() => {
     if (!canViewLeaderboard && currentScreen === 'leaderboard') {
       setCurrentScreen('dashboard');
     }
   }, [canViewLeaderboard, currentScreen]);
+
+  useEffect(() => {
+    if (!canAccessChurchSettings && currentScreen === 'settings') {
+      setCurrentScreen('dashboard');
+    }
+  }, [canAccessChurchSettings, currentScreen]);
 
   if (publicRoute && !hasOAuthCallback()) {
     if (publicRoute === 'home') {
@@ -200,7 +208,7 @@ const MainAppContent: React.FC<{
               <option value="churches">Churches</option>
               <option value="staff">Staff Management</option>
               <option value="profile">My Profile</option>
-              <option value="settings">Settings</option>
+              {canAccessChurchSettings && <option value="settings">Settings</option>}
             </select>
 
             {onExitPreview && (
