@@ -1620,3 +1620,86 @@ test('normalizeLeaderboardPreferences enforces defaults and handles partial or i
     DEFAULT_LEADERBOARD_PREFERENCES
   );
 });
+
+import {
+  buildProfileSearchOrFilter,
+  filterStaffCandidates,
+  type StaffCandidateOption,
+} from './domain-logic';
+
+test('buildProfileSearchOrFilter builds escaped PostgREST OR clause across name, email, and phone', () => {
+  assert.equal(buildProfileSearchOrFilter('   '), null);
+  assert.equal(
+    buildProfileSearchOrFilter('grace'),
+    'full_name.ilike.%grace%,email.ilike.%grace%,phone.ilike.%grace%'
+  );
+  assert.equal(
+    buildProfileSearchOrFilter('100%_test,(admin)'),
+    'full_name.ilike.%100\\%\\_test admin%,email.ilike.%100\\%\\_test admin%,phone.ilike.%100\\%\\_test admin%'
+  );
+});
+
+test('filterStaffCandidates matches by name, email, phone digits, and member number with limit cap', () => {
+  const candidates: StaffCandidateOption[] = [
+    {
+      user_id: 'u-1',
+      full_name: 'Grace Thomas',
+      email: 'grace@bethel.org',
+      phone: '9840000001',
+      member_id: null,
+      member_number: null,
+      village_name: null,
+      membership_status: null,
+      collector_status: null,
+    },
+    {
+      user_id: 'u-2',
+      full_name: 'David Paul',
+      email: 'david.paul@gmail.com',
+      phone: '9840000002',
+      member_id: 'm-1',
+      member_number: 'M-0042',
+      village_name: 'Tambaram',
+      membership_status: 'active',
+      collector_status: 'approved',
+    },
+    {
+      user_id: 'u-3',
+      full_name: 'Rebecca Joseph',
+      email: 'rebecca@church.in',
+      phone: '9884012345',
+      member_id: 'm-2',
+      member_number: 'M-0044',
+      village_name: 'Guindy',
+      membership_status: 'active',
+      collector_status: null,
+    },
+  ];
+
+  // Blank query respects cap
+  assert.equal(filterStaffCandidates(candidates, '', 2).length, 2);
+
+  // Name match
+  assert.deepEqual(
+    filterStaffCandidates(candidates, 'grace').map((c) => c.user_id),
+    ['u-1']
+  );
+
+  // Email match
+  assert.deepEqual(
+    filterStaffCandidates(candidates, 'church.in').map((c) => c.user_id),
+    ['u-3']
+  );
+
+  // Formatted phone digits match
+  assert.deepEqual(
+    filterStaffCandidates(candidates, '98840-12345').map((c) => c.user_id),
+    ['u-3']
+  );
+
+  // Member number match
+  assert.deepEqual(
+    filterStaffCandidates(candidates, 'M-0042').map((c) => c.user_id),
+    ['u-2']
+  );
+});

@@ -1,19 +1,19 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useAuth } from '../../context/AuthContext';
 import { supabase } from '../../lib/supabase';
-import type { Profile } from '../../types/database';
 import {
   checkRolePermission,
   getAssignableStaffRoles,
   canManageStaffAssignmentStatus,
+  type StaffCandidateOption,
 } from '../../lib/domain-logic';
 import { Modal } from '../common/Modals';
+import { StaffCandidateCombobox } from '../common/StaffCandidateCombobox';
 import {
   UserCog,
   Plus,
   Shield,
   Users,
-  Search,
   CheckCircle2,
   AlertTriangle,
   MapPin,
@@ -45,32 +45,21 @@ interface StaffAssignmentItem {
   } | null;
 }
 
-interface EligibleMemberOption {
-  member_id: string;
-  member_number: string;
-  full_name: string;
-  village_name: string | null;
-  contact_phone: string | null;
-  membership_status: string;
-  user_id: string;
-  auth_email: string;
-  collector_status: 'approved' | 'suspended' | null;
-}
-
 export const StaffManagementScreen: React.FC = () => {
   const { activeChurch, activeRole, isPlatformAdmin, refreshUserData } = useAuth();
 
   const [assignments, setAssignments] = useState<StaffAssignmentItem[]>([]);
-  const [eligibleMembers, setEligibleMembers] = useState<EligibleMemberOption[]>([]);
-  const [profiles, setProfiles] = useState<Profile[]>([]);
+  const [eligibleMemberCount, setEligibleMemberCount] = useState(0);
+  const [totalProfileCount, setTotalProfileCount] = useState(0);
+  const [previewMembers, setPreviewMembers] = useState<StaffCandidateOption[]>([]);
+  const [previewProfiles, setPreviewProfiles] = useState<StaffCandidateOption[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [loadNotice, setLoadNotice] = useState<string | null>(null);
   const [actionSuccess, setActionSuccess] = useState<string | null>(null);
 
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [selectionSource, setSelectionSource] = useState<'member' | 'profile'>('member');
-  const [memberSearch, setMemberSearch] = useState('');
-  const [selectedUserId, setSelectedUserId] = useState('');
+  const [selectedCandidate, setSelectedCandidate] = useState<StaffCandidateOption | null>(null);
   const [selectedRole, setSelectedRole] = useState<'accountant' | 'collector'>('collector');
   const [notes, setNotes] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -162,56 +151,64 @@ export const StaffManagementScreen: React.FC = () => {
         }
       }
 
-      const sampleEligibleMembers: EligibleMemberOption[] = [
+      const sampleEligibleMembers: StaffCandidateOption[] = [
         {
+          user_id: 'u-member-002',
+          full_name: 'David Paul',
+          email: 'member@bethel.org',
+          phone: '9840000002',
           member_id: 'mem-preview-1',
           member_number: 'M-0042',
-          full_name: 'David Paul',
           village_name: 'Tambaram',
-          contact_phone: '9840000002',
           membership_status: 'active',
-          user_id: 'u-member-002',
-          auth_email: 'member@bethel.org',
           collector_status: collectorStatusMap.get('u-member-002') || null,
         },
         {
+          user_id: 'u-member-004',
+          full_name: 'Samuel Rajan',
+          email: 'samuel.rajan@gmail.com',
+          phone: '9840123456',
           member_id: 'mem-preview-2',
           member_number: 'M-0043',
-          full_name: 'Samuel Rajan',
           village_name: 'Kallakurichi',
-          contact_phone: '9840123456',
           membership_status: 'active',
-          user_id: 'u-member-004',
-          auth_email: 'samuel.rajan@gmail.com',
           collector_status: collectorStatusMap.get('u-member-004') || null,
         },
         {
+          user_id: 'u-member-005',
+          full_name: 'Rebecca Joseph',
+          email: 'rebecca.joseph@gmail.com',
+          phone: '9884012345',
           member_id: 'mem-preview-3',
           member_number: 'M-0044',
-          full_name: 'Rebecca Joseph',
           village_name: 'Guindy',
-          contact_phone: '9884012345',
           membership_status: 'active',
-          user_id: 'u-member-005',
-          auth_email: 'rebecca.joseph@gmail.com',
           collector_status: collectorStatusMap.get('u-member-005') || null,
         },
       ];
 
+      const samplePlatformProfiles: StaffCandidateOption[] = isAdminOrPlatform
+        ? [
+            {
+              user_id: 'u-accountant-001',
+              full_name: 'Grace Thomas',
+              email: 'accountant@bethel.org',
+              phone: '9840000001',
+              member_id: null,
+              member_number: null,
+              village_name: null,
+              membership_status: null,
+              collector_status: null,
+            },
+            ...sampleEligibleMembers,
+          ]
+        : [];
+
       setAssignments(loadedAssignments);
-      setEligibleMembers(sampleEligibleMembers);
-      setProfiles(
-        isAdminOrPlatform
-          ? sampleEligibleMembers.map((m) => ({
-              id: m.user_id,
-              email: m.auth_email,
-              full_name: m.full_name,
-              phone: m.contact_phone,
-              created_at: new Date().toISOString(),
-              updated_at: new Date().toISOString(),
-            }))
-          : []
-      );
+      setPreviewMembers(sampleEligibleMembers);
+      setPreviewProfiles(samplePlatformProfiles);
+      setEligibleMemberCount(sampleEligibleMembers.length);
+      setTotalProfileCount(samplePlatformProfiles.length);
       setIsLoading(false);
       return;
     }
@@ -227,7 +224,7 @@ export const StaffManagementScreen: React.FC = () => {
       });
 
       if (error) {
-        // Graceful fallback for Admins if migration hasn't been applied yet
+        // Graceful fallback for Platform Admins if migration hasn't been applied yet
         if (isAdminOrPlatform) {
           const { data: fallbackAssignments } = await supabase
             .from('church_access')
@@ -252,24 +249,43 @@ export const StaffManagementScreen: React.FC = () => {
             );
           }
 
-          const { data: profs } = await supabase.from('profiles').select('*').order('full_name');
-          if (profs) setProfiles(profs as Profile[]);
+          const [{ count: memberCount }, { count: profileCount }] = await Promise.all([
+            supabase
+              .from('member_account_links')
+              .select('id', { count: 'exact', head: true })
+              .eq('church_id', activeChurch.id),
+            supabase
+              .from('profiles')
+              .select('id', { count: 'exact', head: true }),
+          ]);
+          setEligibleMemberCount(memberCount || 0);
+          setTotalProfileCount(profileCount || 0);
         }
         setLoadNotice(
-          'Apply migration 20261115000001_complete_schema.sql in Supabase to enable church-member collector assignment.'
+          'Apply the updated Supabase migration SQL to enable indexed server-side staff search and member collector assignment.'
         );
         return;
       }
 
       const payload = data as {
         assignments?: StaffAssignmentItem[];
-        eligible_members?: EligibleMemberOption[];
-        profiles?: Profile[];
+        eligible_member_count?: number;
+        total_profile_count?: number;
+        eligible_members?: Array<unknown>;
+        profiles?: Array<unknown>;
       } | null;
 
       setAssignments(payload?.assignments || []);
-      setEligibleMembers(payload?.eligible_members || []);
-      setProfiles(payload?.profiles || []);
+      setEligibleMemberCount(
+        typeof payload?.eligible_member_count === 'number'
+          ? payload.eligible_member_count
+          : payload?.eligible_members?.length || 0
+      );
+      setTotalProfileCount(
+        typeof payload?.total_profile_count === 'number'
+          ? payload.total_profile_count
+          : payload?.profiles?.length || 0
+      );
     } catch (err) {
       console.error('Error fetching staff management data:', err);
       setLoadNotice(err instanceof Error ? err.message : 'Unable to load staff access data.');
@@ -282,22 +298,9 @@ export const StaffManagementScreen: React.FC = () => {
     fetchStaffData();
   }, [activeChurch, activeRole, isPlatformAdmin]);
 
-  const filteredEligibleMembers = useMemo(() => {
-    const term = memberSearch.trim().toLowerCase();
-    if (!term) return eligibleMembers;
-    return eligibleMembers.filter(
-      (m) =>
-        m.full_name.toLowerCase().includes(term) ||
-        m.member_number.toLowerCase().includes(term) ||
-        (m.village_name && m.village_name.toLowerCase().includes(term)) ||
-        m.auth_email.toLowerCase().includes(term)
-    );
-  }, [eligibleMembers, memberSearch]);
-
   const openAssignModal = () => {
     setErrorMsg(null);
-    setMemberSearch('');
-    setSelectedUserId('');
+    setSelectedCandidate(null);
     setSelectedRole('collector');
     setSelectionSource('member');
     setNotes('');
@@ -306,8 +309,9 @@ export const StaffManagementScreen: React.FC = () => {
 
   const handleCreateAssignment = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!activeChurch || !selectedUserId) return;
+    if (!activeChurch || !selectedCandidate) return;
 
+    const selectedUserId = selectedCandidate.user_id;
     const effectiveRole: 'accountant' | 'collector' = isAccountantOnly
       ? 'collector'
       : selectedRole;
@@ -319,8 +323,6 @@ export const StaffManagementScreen: React.FC = () => {
     try {
       if (isPreviewMode) {
         const storageKey = `cms_preview_staff_${activeChurch.id}`;
-        const memberMatch = eligibleMembers.find((m) => m.user_id === selectedUserId);
-        const profileMatch = profiles.find((p) => p.id === selectedUserId);
 
         const nextItem: StaffAssignmentItem = {
           id: `acc-preview-${selectedUserId}-${effectiveRole}`,
@@ -333,18 +335,18 @@ export const StaffManagementScreen: React.FC = () => {
           notes: notes.trim() || null,
           profile: {
             id: selectedUserId,
-            email: memberMatch?.auth_email || profileMatch?.email || '',
-            full_name: memberMatch?.full_name || profileMatch?.full_name || 'Church Member',
-            phone: memberMatch?.contact_phone || profileMatch?.phone || null,
+            email: selectedCandidate.email,
+            full_name: selectedCandidate.full_name,
+            phone: selectedCandidate.phone,
           },
-          member: memberMatch
+          member: selectedCandidate.member_id
             ? {
-                id: memberMatch.member_id,
-                member_number: memberMatch.member_number,
-                full_name: memberMatch.full_name,
-                village_name: memberMatch.village_name,
-                contact_phone: memberMatch.contact_phone,
-                membership_status: memberMatch.membership_status,
+                id: selectedCandidate.member_id,
+                member_number: selectedCandidate.member_number || '',
+                full_name: selectedCandidate.full_name,
+                village_name: selectedCandidate.village_name,
+                contact_phone: selectedCandidate.phone,
+                membership_status: selectedCandidate.membership_status || 'active',
               }
             : null,
         };
@@ -357,8 +359,9 @@ export const StaffManagementScreen: React.FC = () => {
         ];
         window.localStorage.setItem(storageKey, JSON.stringify(updated));
         setIsModalOpen(false);
+        setSelectedCandidate(null);
         setActionSuccess(
-          `Assigned ${effectiveRole.toUpperCase()} access to ${nextItem.profile?.full_name || 'member'}.`
+          `Assigned ${effectiveRole.toUpperCase()} access to ${selectedCandidate.full_name}.`
         );
         await fetchStaffData();
         return;
@@ -379,8 +382,10 @@ export const StaffManagementScreen: React.FC = () => {
 
       setIsModalOpen(false);
       setNotes('');
-      setSelectedUserId('');
-      setActionSuccess(`Successfully granted ${effectiveRole.toUpperCase()} access.`);
+      setSelectedCandidate(null);
+      setActionSuccess(
+        `Successfully granted ${effectiveRole.toUpperCase()} access to ${selectedCandidate.full_name}.`
+      );
       await Promise.all([fetchStaffData(), refreshUserData()]);
     } catch (err: unknown) {
       setErrorMsg(err instanceof Error ? err.message : 'Failed to assign staff role.');
@@ -495,8 +500,8 @@ export const StaffManagementScreen: React.FC = () => {
               </span>
             </div>
           </div>
-          <div className="shrink-0 text-[11px] font-mono bg-slate-900 border border-slate-700 px-3 py-1.5 rounded-xl text-sky-300">
-            {eligibleMembers.length} Eligible Linked {eligibleMembers.length === 1 ? 'Member' : 'Members'}
+          <div className="shrink-0 text-[11px] font-mono tabular-nums bg-slate-900 border border-slate-700 px-3 py-1.5 rounded-xl text-sky-300">
+            {eligibleMemberCount} Eligible Linked {eligibleMemberCount === 1 ? 'Member' : 'Members'}
           </div>
         </div>
       )}
@@ -643,7 +648,7 @@ export const StaffManagementScreen: React.FC = () => {
               </div>
             )}
 
-            {/* Admins can choose between Church Members and All Registered Accounts */}
+            {/* Platform Admins can switch between Church Members and All Registered Accounts */}
             {isAdminOrPlatform && (
               <div>
                 <label className="block text-slate-300 font-medium mb-1.5">
@@ -654,110 +659,83 @@ export const StaffManagementScreen: React.FC = () => {
                     type="button"
                     onClick={() => {
                       setSelectionSource('member');
-                      setSelectedUserId('');
+                      setSelectedCandidate(null);
                     }}
-                    className={`px-3 py-2 rounded-xl border text-left transition-colors cursor-pointer ${
+                    className={`px-3 py-2 rounded-xl border text-left transition-colors cursor-pointer whitespace-nowrap ${
                       selectionSource === 'member'
                         ? 'bg-sky-500/15 border-sky-500/40 text-sky-200 font-semibold'
                         : 'bg-slate-950 border-slate-800 text-slate-400 hover:border-slate-700'
                     }`}
                   >
                     <Users className="w-3.5 h-3.5 inline mr-1.5" />
-                    Church Members ({eligibleMembers.length})
+                    Church Members (<span className="tabular-nums">{eligibleMemberCount}</span>)
                   </button>
                   <button
                     type="button"
                     onClick={() => {
                       setSelectionSource('profile');
-                      setSelectedUserId('');
+                      setSelectedCandidate(null);
                     }}
-                    className={`px-3 py-2 rounded-xl border text-left transition-colors cursor-pointer ${
+                    className={`px-3 py-2 rounded-xl border text-left transition-colors cursor-pointer whitespace-nowrap ${
                       selectionSource === 'profile'
                         ? 'bg-sky-500/15 border-sky-500/40 text-sky-200 font-semibold'
                         : 'bg-slate-950 border-slate-800 text-slate-400 hover:border-slate-700'
                     }`}
                   >
                     <UserCog className="w-3.5 h-3.5 inline mr-1.5" />
-                    All Accounts ({profiles.length})
+                    All Accounts (<span className="tabular-nums">{totalProfileCount}</span>)
                   </button>
                 </div>
               </div>
             )}
 
-            {selectionSource === 'member' || isAccountantOnly ? (
-              <div className="space-y-2.5">
-                <div className="flex items-center justify-between">
-                  <label htmlFor="assign-member-select" className="block text-slate-300 font-medium">
-                    Church Member ({activeChurch?.name}) <span className="text-red-400">*</span>
-                  </label>
-                  <span className="text-[10px] text-slate-500 font-mono">
-                    Active linked members only
-                  </span>
-                </div>
-
-                {eligibleMembers.length > 4 && (
-                  <div className="relative">
-                    <Search className="w-3.5 h-3.5 text-slate-500 absolute left-3 top-2.5" />
-                    <input
-                      type="text"
-                      value={memberSearch}
-                      onChange={(e) => setMemberSearch(e.target.value)}
-                      placeholder="Filter members by name, member #, village, or email..."
-                      className="w-full bg-slate-950 border border-slate-800 rounded-xl pl-8 pr-3 py-2 text-white placeholder-slate-500 focus:outline-none focus:border-sky-500"
-                    />
-                  </div>
-                )}
-
-                <select
-                  id="assign-member-select"
-                  value={selectedUserId}
-                  onChange={(e) => setSelectedUserId(e.target.value)}
-                  required
-                  className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2.5 text-white focus:outline-none focus:border-sky-500"
+            <div className="space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <label
+                  htmlFor="assign-staff-candidate-input"
+                  className="block text-slate-300 font-medium"
                 >
-                  <option value="">-- Select a Verified Church Member --</option>
-                  {filteredEligibleMembers.map((m) => (
-                    <option key={m.member_id} value={m.user_id}>
-                      {m.member_number} &bull; {m.full_name}
-                      {m.village_name ? ` (${m.village_name})` : ''} &mdash; {m.auth_email}
-                      {m.collector_status === 'approved'
-                        ? ' [Already Collector]'
-                        : m.collector_status === 'suspended'
-                        ? ' [Suspended Collector]'
-                        : ''}
-                    </option>
-                  ))}
-                </select>
+                  {selectionSource === 'member' || isAccountantOnly
+                    ? `Church Member (${activeChurch?.name})`
+                    : 'User Account'}{' '}
+                  <span className="text-red-400">*</span>
+                </label>
+                <span className="text-[11px] text-slate-500">
+                  {selectionSource === 'member' || isAccountantOnly
+                    ? 'Active linked members only'
+                    : 'Search by name, email, or phone'}
+                </span>
+              </div>
 
-                {eligibleMembers.length === 0 && (
+              {activeChurch && (
+                <StaffCandidateCombobox
+                  churchId={activeChurch.id}
+                  source={isAccountantOnly ? 'member' : selectionSource}
+                  selectedCandidate={selectedCandidate}
+                  onSelectCandidate={(candidate) => setSelectedCandidate(candidate)}
+                  onClearCandidate={() => setSelectedCandidate(null)}
+                  previewCandidates={
+                    isAccountantOnly || selectionSource === 'member'
+                      ? previewMembers
+                      : previewProfiles
+                  }
+                  isPreviewMode={isPreviewMode}
+                  disabled={isSubmitting}
+                  inputId="assign-staff-candidate-input"
+                  onFallbackNotice={(msg) => setLoadNotice(msg)}
+                />
+              )}
+
+              {(selectionSource === 'member' || isAccountantOnly) &&
+                !isLoading &&
+                eligibleMemberCount === 0 && (
                   <p className="text-[11px] text-amber-300 bg-amber-500/10 border border-amber-500/20 rounded-xl p-2.5">
                     No active linked church members found yet. Members must sign in with Google and
                     be approved under <strong>Access Approvals</strong> before they can be assigned
                     as a Collector.
                   </p>
                 )}
-              </div>
-            ) : (
-              <div>
-                <label htmlFor="assign-profile-select" className="block text-slate-300 font-medium mb-1">
-                  User Account <span className="text-red-400">*</span>
-                </label>
-                <select
-                  id="assign-profile-select"
-                  value={selectedUserId}
-                  onChange={(e) => setSelectedUserId(e.target.value)}
-                  required
-                  className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2.5 text-white focus:outline-none focus:border-sky-500"
-                >
-                  <option value="">-- Choose User --</option>
-                  {profiles.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.full_name} ({p.email})
-                    </option>
-                  ))}
-                </select>
-              </div>
-            )}
+            </div>
 
             <div>
               <label htmlFor="assign-role-select" className="block text-slate-300 font-medium mb-1">
@@ -813,7 +791,7 @@ export const StaffManagementScreen: React.FC = () => {
               </button>
               <button
                 type="submit"
-                disabled={isSubmitting || !selectedUserId}
+                disabled={isSubmitting || !selectedCandidate}
                 className="px-4 py-2 bg-sky-600 hover:bg-sky-500 disabled:opacity-50 text-white font-semibold rounded-xl transition-colors cursor-pointer"
               >
                 {isSubmitting

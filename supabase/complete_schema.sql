@@ -149,6 +149,8 @@ CREATE TABLE IF NOT EXISTS public.profiles (
     created_at TIMESTAMPTZ NOT NULL DEFAULT timezone('utc'::text, now()),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT timezone('utc'::text, now())
 );
+CREATE INDEX IF NOT EXISTS idx_profiles_full_name_lower ON public.profiles (lower(full_name));
+CREATE INDEX IF NOT EXISTS idx_profiles_email_lower ON public.profiles (lower(email));
 
 -- 3. PLATFORM ADMINS (Explicit platform-wide privileges)
 CREATE TABLE IF NOT EXISTS public.platform_admins (
@@ -2691,7 +2693,7 @@ $$;
 REVOKE ALL ON FUNCTION public.update_my_member_profile(UUID, TEXT, TEXT, TEXT) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.update_my_member_profile(UUID, TEXT, TEXT, TEXT) TO authenticated;
 
--- 10. STAFF ACCESS MANAGEMENT RPCS (Accountants -> Collector from active linked members; Admins -> all staff roles)
+-- 10. STAFF ACCESS MANAGEMENT RPCS (Accountants -> Collector from active linked members; Platform Admins -> all staff roles)
 CREATE OR REPLACE FUNCTION public.get_church_staff_management_data(
     p_church_id UUID
 )
@@ -2705,8 +2707,8 @@ DECLARE
     v_is_platform_admin BOOLEAN;
     v_actor_role TEXT;
     v_assignments JSONB;
-    v_eligible_members JSONB;
-    v_profiles JSONB := '[]'::jsonb;
+    v_eligible_member_count BIGINT := 0;
+    v_total_profile_count BIGINT := 0;
 BEGIN
     IF v_actor_id IS NULL THEN
         RAISE EXCEPTION 'Authentication required.';
@@ -2773,60 +2775,199 @@ BEGIN
           AND ca.role IN ('accountant', 'collector')
     ) sub;
 
-    SELECT COALESCE(jsonb_agg(member_row ORDER BY member_name), '[]'::jsonb)
-    INTO v_eligible_members
-    FROM (
-        SELECT
-            jsonb_build_object(
-                'member_id', m.id,
-                'member_number', m.member_number,
-                'full_name', m.full_name,
-                'village_name', m.village_name,
-                'contact_phone', m.contact_phone,
-                'membership_status', m.membership_status,
-                'user_id', mal.user_id,
-                'auth_email', COALESCE(p.email, ''),
-                'collector_status', ca_col.status
-            ) AS member_row,
-            m.full_name AS member_name
-        FROM public.member_account_links mal
-        JOIN public.members m
-            ON m.id = mal.member_id AND m.church_id = p_church_id
-        JOIN public.profiles p
-            ON p.id = mal.user_id
-        LEFT JOIN public.church_access ca_col
-            ON ca_col.church_id = p_church_id
-           AND ca_col.user_id = mal.user_id
-           AND ca_col.role = 'collector'
-        WHERE mal.church_id = p_church_id
-          AND m.membership_status = 'active'
-    ) mem_sub;
+    SELECT COUNT(*)
+    INTO v_eligible_member_count
+    FROM public.member_account_links mal
+    JOIN public.members m
+        ON m.id = mal.member_id AND m.church_id = p_church_id
+    JOIN public.profiles p
+        ON p.id = mal.user_id
+    WHERE mal.church_id = p_church_id
+      AND m.membership_status = 'active';
 
     IF v_is_platform_admin THEN
-        SELECT COALESCE(jsonb_agg(
-            jsonb_build_object(
-                'id', p.id,
-                'email', p.email,
-                'full_name', p.full_name,
-                'phone', p.phone,
-                'created_at', p.created_at,
-                'updated_at', p.updated_at
-            ) ORDER BY p.full_name
-        ), '[]'::jsonb)
-        INTO v_profiles
-        FROM public.profiles p;
+        SELECT COUNT(*)
+        INTO v_total_profile_count
+        FROM public.profiles;
     END IF;
 
     RETURN jsonb_build_object(
         'assignments', v_assignments,
-        'eligible_members', v_eligible_members,
-        'profiles', v_profiles
+        'eligible_member_count', v_eligible_member_count,
+        'total_profile_count', v_total_profile_count
     );
 END;
 $$;
 
 REVOKE ALL ON FUNCTION public.get_church_staff_management_data(UUID) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.get_church_staff_management_data(UUID) TO authenticated;
+
+-- Live server-side search for staff candidate picker (supports thousands of accounts & church members)
+CREATE OR REPLACE FUNCTION public.search_church_staff_candidates(
+    p_church_id UUID,
+    p_source TEXT,
+    p_query TEXT DEFAULT '',
+    p_limit INT DEFAULT 25
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+    v_actor_id UUID := auth.uid();
+    v_is_platform_admin BOOLEAN;
+    v_actor_role TEXT;
+    v_source TEXT := lower(trim(COALESCE(p_source, '')));
+    v_clean_query TEXT := trim(COALESCE(p_query, ''));
+    v_escaped TEXT;
+    v_pattern TEXT;
+    v_digits TEXT;
+    v_limit INT := LEAST(GREATEST(COALESCE(p_limit, 25), 1), 50);
+    v_results JSONB := '[]'::jsonb;
+BEGIN
+    IF v_actor_id IS NULL THEN
+        RAISE EXCEPTION 'Authentication required.';
+    END IF;
+
+    IF p_church_id IS NULL THEN
+        RAISE EXCEPTION 'Church context is required.';
+    END IF;
+
+    IF v_source NOT IN ('member', 'profile') THEN
+        RAISE EXCEPTION 'Invalid candidate source. Must be member or profile.';
+    END IF;
+
+    v_is_platform_admin := public.is_platform_admin(v_actor_id);
+    v_actor_role := public.get_auth_church_role(p_church_id, v_actor_id);
+
+    IF v_source = 'profile' THEN
+        IF NOT v_is_platform_admin THEN
+            RAISE EXCEPTION 'Unauthorized: Only Platform Admins can search all platform user accounts.';
+        END IF;
+    ELSE
+        IF NOT v_is_platform_admin AND (v_actor_role IS NULL OR v_actor_role <> 'accountant') THEN
+            RAISE EXCEPTION 'Unauthorized: Only Platform Admins and Accountants can search church members.';
+        END IF;
+    END IF;
+
+    IF length(v_clean_query) > 0 THEN
+        v_escaped := replace(replace(replace(v_clean_query, '\', '\\'), '%', '\%'), '_', '\_');
+        v_pattern := '%' || v_escaped || '%';
+        v_digits := regexp_replace(v_clean_query, '[^0-9]', '', 'g');
+    ELSE
+        v_pattern := NULL;
+        v_digits := '';
+    END IF;
+
+    IF v_source = 'member' THEN
+        SELECT COALESCE(jsonb_agg(
+            jsonb_build_object(
+                'user_id', sub.user_id,
+                'full_name', sub.full_name,
+                'email', sub.email,
+                'phone', sub.phone,
+                'member_id', sub.member_id,
+                'member_number', sub.member_number,
+                'village_name', sub.village_name,
+                'membership_status', sub.membership_status,
+                'collector_status', sub.collector_status
+            )
+            ORDER BY lower(sub.full_name), lower(sub.email), sub.user_id
+        ), '[]'::jsonb)
+        INTO v_results
+        FROM (
+            SELECT
+                mal.user_id,
+                COALESCE(NULLIF(trim(m.full_name), ''), p.full_name) AS full_name,
+                COALESCE(p.email, '') AS email,
+                COALESCE(NULLIF(trim(m.contact_phone), ''), p.phone) AS phone,
+                m.id AS member_id,
+                m.member_number,
+                m.village_name,
+                m.membership_status,
+                ca_col.status AS collector_status
+            FROM public.member_account_links mal
+            JOIN public.members m
+                ON m.id = mal.member_id AND m.church_id = p_church_id
+            JOIN public.profiles p
+                ON p.id = mal.user_id
+            LEFT JOIN public.church_access ca_col
+                ON ca_col.church_id = p_church_id
+               AND ca_col.user_id = mal.user_id
+               AND ca_col.role = 'collector'
+            WHERE mal.church_id = p_church_id
+              AND m.membership_status = 'active'
+              AND (
+                  v_pattern IS NULL
+                  OR m.full_name ILIKE v_pattern ESCAPE '\'
+                  OR p.full_name ILIKE v_pattern ESCAPE '\'
+                  OR p.email ILIKE v_pattern ESCAPE '\'
+                  OR COALESCE(m.contact_phone, '') ILIKE v_pattern ESCAPE '\'
+                  OR COALESCE(p.phone, '') ILIKE v_pattern ESCAPE '\'
+                  OR m.member_number ILIKE v_pattern ESCAPE '\'
+                  OR (
+                      length(v_digits) >= 3
+                      AND (
+                          regexp_replace(COALESCE(m.contact_phone, ''), '[^0-9]', '', 'g') LIKE '%' || v_digits || '%'
+                          OR regexp_replace(COALESCE(p.phone, ''), '[^0-9]', '', 'g') LIKE '%' || v_digits || '%'
+                      )
+                  )
+              )
+            ORDER BY lower(COALESCE(NULLIF(trim(m.full_name), ''), p.full_name)), lower(COALESCE(p.email, '')), mal.user_id
+            LIMIT v_limit
+        ) sub;
+    ELSE
+        WITH matched_profiles AS (
+            SELECT
+                p.id AS user_id,
+                p.full_name,
+                p.email,
+                p.phone
+            FROM public.profiles p
+            WHERE v_pattern IS NULL
+               OR p.full_name ILIKE v_pattern ESCAPE '\'
+               OR p.email ILIKE v_pattern ESCAPE '\'
+               OR COALESCE(p.phone, '') ILIKE v_pattern ESCAPE '\'
+               OR (
+                   length(v_digits) >= 3
+                   AND regexp_replace(COALESCE(p.phone, ''), '[^0-9]', '', 'g') LIKE '%' || v_digits || '%'
+               )
+            ORDER BY lower(p.full_name), lower(p.email), p.id
+            LIMIT v_limit
+        )
+        SELECT COALESCE(jsonb_agg(
+            jsonb_build_object(
+                'user_id', mp.user_id,
+                'full_name', COALESCE(NULLIF(trim(mp.full_name), ''), mp.email, 'User'),
+                'email', mp.email,
+                'phone', COALESCE(mp.phone, NULLIF(trim(m.contact_phone), '')),
+                'member_id', m.id,
+                'member_number', m.member_number,
+                'village_name', m.village_name,
+                'membership_status', m.membership_status,
+                'collector_status', ca_col.status
+            )
+            ORDER BY lower(COALESCE(NULLIF(trim(mp.full_name), ''), mp.email, 'User')), lower(mp.email), mp.user_id
+        ), '[]'::jsonb)
+        INTO v_results
+        FROM matched_profiles mp
+        LEFT JOIN public.member_account_links mal
+            ON mal.church_id = p_church_id AND mal.user_id = mp.user_id
+        LEFT JOIN public.members m
+            ON m.id = mal.member_id AND m.church_id = p_church_id
+        LEFT JOIN public.church_access ca_col
+            ON ca_col.church_id = p_church_id
+           AND ca_col.user_id = mp.user_id
+           AND ca_col.role = 'collector';
+    END IF;
+
+    RETURN v_results;
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.search_church_staff_candidates(UUID, TEXT, TEXT, INT) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.search_church_staff_candidates(UUID, TEXT, TEXT, INT) TO authenticated;
 
 CREATE OR REPLACE FUNCTION public.assign_church_staff_role(
     p_church_id UUID,

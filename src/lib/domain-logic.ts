@@ -1451,6 +1451,63 @@ export function buildMemberSearchOrFilter(raw: string | null | undefined): strin
   return `full_name.ilike.${pattern},member_number.ilike.${pattern},village_name.ilike.${pattern}`;
 }
 
+export interface StaffCandidateOption {
+  user_id: string;
+  full_name: string;
+  email: string;
+  phone: string | null;
+  member_id: string | null;
+  member_number: string | null;
+  village_name: string | null;
+  membership_status: string | null;
+  collector_status: 'approved' | 'suspended' | null;
+}
+
+/**
+ * Builds a Supabase PostgREST `.or(...)` filter matching user profiles by
+ * full_name, email, or phone. Returns null when query is blank.
+ */
+export function buildProfileSearchOrFilter(raw: string | null | undefined): string | null {
+  const escaped = sanitizeMemberSearchQuery(raw);
+  if (!escaped) return null;
+  const pattern = `%${escaped}%`;
+  return `full_name.ilike.${pattern},email.ilike.${pattern},phone.ilike.${pattern}`;
+}
+
+/**
+ * Filters staff candidates locally across full_name, email, phone (including digits-only
+ * matching for formatted phone searches), and member_number. Used in preview mode and tests.
+ */
+export function filterStaffCandidates<T extends StaffCandidateOption>(
+  candidates: T[],
+  rawQuery: string | null | undefined,
+  limit = 25
+): T[] {
+  const trimmed = (rawQuery || '').trim().toLowerCase();
+  const cappedLimit = Math.min(Math.max(limit, 1), 50);
+
+  if (!trimmed) {
+    return candidates.slice(0, cappedLimit);
+  }
+
+  const digitsQuery = trimmed.replace(/\D/g, '');
+
+  const matched = candidates.filter((c) => {
+    const nameMatch = (c.full_name || '').toLowerCase().includes(trimmed);
+    const emailMatch = (c.email || '').toLowerCase().includes(trimmed);
+    const rawPhone = (c.phone || '').toLowerCase();
+    const phoneDigits = rawPhone.replace(/\D/g, '');
+    const phoneMatch =
+      rawPhone.includes(trimmed) ||
+      (digitsQuery.length >= 3 && phoneDigits.includes(digitsQuery));
+    const memberNumberMatch = (c.member_number || '').toLowerCase().includes(trimmed);
+
+    return nameMatch || emailMatch || phoneMatch || memberNumberMatch;
+  });
+
+  return matched.slice(0, cappedLimit);
+}
+
 export const DEFAULT_ANDROID_SMS_GATEWAY_URL = 'https://api.sms-gate.app/3rdparty/v1';
 
 /**
