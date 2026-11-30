@@ -3,7 +3,7 @@
  * Decoupled, fully unit-tested business rules & validations.
  */
 
-export type UserRole = 'platform_admin' | 'admin' | 'accountant' | 'collector' | 'member';
+export type UserRole = 'platform_admin' | 'accountant' | 'collector' | 'member';
 export type MembershipStatus = 'active' | 'inactive';
 export type Gender = 'male' | 'female' | 'other' | 'prefer_not_to_say';
 
@@ -369,7 +369,7 @@ export function calculateRankings(donors: DonorRankingInput[]): DonorRankedOutpu
 
 /**
  * Validates whether a user can change membership status (active <-> inactive).
- * Allowed for Platform Admins, Church Admins, and Church Accountants with a required audit reason.
+ * Allowed for Platform Admins and Church Accountants with a required audit reason.
  */
 export function validateMemberStatusChange(
   actor: { isPlatformAdmin: boolean; churchRoles: string[] },
@@ -379,12 +379,11 @@ export function validateMemberStatusChange(
 ): { allowed: boolean; error?: string } {
   const hasPermission =
     actor.isPlatformAdmin ||
-    actor.churchRoles.includes('admin') ||
     actor.churchRoles.includes('accountant');
   if (!hasPermission) {
     return {
       allowed: false,
-      error: 'Only Church Admins, Platform Admins, and Accountants can change membership status.',
+      error: 'Only Platform Admins and Accountants can change membership status.',
     };
   }
 
@@ -411,23 +410,23 @@ export function validateMemberStatusChange(
 export type PermittedAction =
   | 'create_church'
   | 'manage_staff_roles'
-  | 'assign_collector_role' // Admin or Accountant (from church members)
+  | 'assign_collector_role' // Platform Admin or Accountant (from church members)
   | 'create_member'
   | 'edit_member_basic' // Collector can edit name, contact phone
-  | 'change_member_status' // Church Admin, Platform Admin, or Accountant
-  | 'edit_village_name' // Admin, Accountant, and Collector
-  | 'edit_gender' // Admin, Accountant, Collector, or Member (own profile)
-  | 'create_donation' // Admin, Accountant, Collector
-  | 'edit_donation' // Admin or Accountant only
-  | 'cancel_donation' // Admin or Accountant only
-  | 'correct_receipt_number' // Admin or Accountant only
-  | 'approve_access_request' // Accountant only
-  | 'generate_bulk_reports' // Admin or Accountant only (Collector CANNOT)
-  | 'view_all_church_donations' // Admin, Accountant, Collector
+  | 'change_member_status' // Platform Admin or Accountant
+  | 'edit_village_name' // Platform Admin, Accountant, and Collector
+  | 'edit_gender' // Platform Admin, Accountant, Collector, or Member (own profile)
+  | 'create_donation' // Platform Admin, Accountant, Collector
+  | 'edit_donation' // Platform Admin or Accountant only
+  | 'cancel_donation' // Platform Admin or Accountant only
+  | 'correct_receipt_number' // Platform Admin or Accountant only
+  | 'approve_access_request' // Platform Admin or Accountant
+  | 'generate_bulk_reports' // Platform Admin or Accountant only (Collector CANNOT)
+  | 'view_all_church_donations' // Platform Admin, Accountant, Collector
   | 'view_own_donations_only' // Member
-  | 'manage_member_share_links' // Admin, Accountant, Collector
-  | 'send_broadcast_sms' // Admin, Platform Admin, Accountant
-  | 'configure_church_settings'; // Platform Admin & Church Admin only
+  | 'manage_member_share_links' // Platform Admin, Accountant, Collector
+  | 'send_broadcast_sms' // Platform Admin or Accountant
+  | 'configure_church_settings'; // Platform Admin only
 
 export function checkRolePermission(
   role: UserRole | 'none',
@@ -440,73 +439,73 @@ export function checkRolePermission(
   switch (action) {
     case 'create_church':
     case 'manage_staff_roles':
-      return role === 'platform_admin' || role === 'admin'
+      return role === 'platform_admin'
         ? { allowed: true }
-        : { allowed: false, reason: 'Requires Admin privileges.' };
+        : { allowed: false, reason: 'Requires Platform Admin privileges.' };
 
     case 'configure_church_settings':
-      return role === 'platform_admin' || role === 'admin'
+      return role === 'platform_admin'
         ? { allowed: true }
         : {
             allowed: false,
             reason:
-              'Only Church Admins and Platform Admins can access Church Administration Settings.',
+              'Only Platform Admins can access Church Administration Settings.',
           };
 
     case 'assign_collector_role':
-      return role === 'platform_admin' || role === 'admin' || role === 'accountant'
+      return role === 'platform_admin' || role === 'accountant'
         ? { allowed: true }
-        : { allowed: false, reason: 'Only Church Admins and Accountants can assign Collector access.' };
+        : { allowed: false, reason: 'Only Platform Admins and Accountants can assign Collector access.' };
 
     case 'create_member':
-      return role === 'platform_admin' || role === 'admin' || role === 'accountant'
+      return role === 'platform_admin' || role === 'accountant'
         ? { allowed: true }
         : { allowed: false, reason: 'Collectors and Members cannot register new members.' };
 
     case 'edit_member_basic':
-      return role === 'platform_admin' || role === 'admin' || role === 'accountant' || role === 'collector'
+      return role === 'platform_admin' || role === 'accountant' || role === 'collector'
         ? { allowed: true }
         : { allowed: false, reason: 'Insufficient privileges.' };
 
     case 'change_member_status':
-      return role === 'platform_admin' || role === 'admin' || role === 'accountant'
+      return role === 'platform_admin' || role === 'accountant'
         ? { allowed: true }
-        : { allowed: false, reason: 'Strictly restricted to Church Admins, Platform Admins, and Accountants.' };
+        : { allowed: false, reason: 'Strictly restricted to Platform Admins and Accountants.' };
 
     case 'edit_village_name':
-      return role === 'platform_admin' || role === 'admin' || role === 'accountant' || role === 'collector'
+      return role === 'platform_admin' || role === 'accountant' || role === 'collector'
         ? { allowed: true }
         : { allowed: false, reason: 'Members cannot modify Village Name.' };
 
     case 'edit_gender':
-      return role === 'platform_admin' || role === 'admin' || role === 'accountant' || role === 'collector' || role === 'member'
+      return role === 'platform_admin' || role === 'accountant' || role === 'collector' || role === 'member'
         ? { allowed: true }
         : { allowed: false, reason: 'Insufficient privileges to update member Gender.' };
 
     case 'create_donation':
-      return role === 'platform_admin' || role === 'admin' || role === 'accountant' || role === 'collector'
+      return role === 'platform_admin' || role === 'accountant' || role === 'collector'
         ? { allowed: true }
         : { allowed: false, reason: 'Members cannot record donations.' };
 
     case 'edit_donation':
     case 'cancel_donation':
     case 'correct_receipt_number':
-      return role === 'platform_admin' || role === 'admin' || role === 'accountant'
+      return role === 'platform_admin' || role === 'accountant'
         ? { allowed: true }
         : { allowed: false, reason: 'Collectors cannot edit or cancel donations.' };
 
     case 'approve_access_request':
-      return role === 'accountant'
+      return role === 'platform_admin' || role === 'accountant'
         ? { allowed: true }
-        : { allowed: false, reason: 'Only church Accountants can verify and approve member access.' };
+        : { allowed: false, reason: 'Only Platform Admins and church Accountants can verify and approve member access.' };
 
     case 'generate_bulk_reports':
-      return role === 'platform_admin' || role === 'admin' || role === 'accountant'
+      return role === 'platform_admin' || role === 'accountant'
         ? { allowed: true }
         : { allowed: false, reason: 'Collectors cannot generate bulk financial or member exports.' };
 
     case 'view_all_church_donations':
-      return role === 'platform_admin' || role === 'admin' || role === 'accountant' || role === 'collector'
+      return role === 'platform_admin' || role === 'accountant' || role === 'collector'
         ? { allowed: true }
         : { allowed: false, reason: 'Members can only view their own donations.' };
 
@@ -514,14 +513,14 @@ export function checkRolePermission(
       return { allowed: true };
 
     case 'manage_member_share_links':
-      return role === 'platform_admin' || role === 'admin' || role === 'accountant' || role === 'collector'
+      return role === 'platform_admin' || role === 'accountant' || role === 'collector'
         ? { allowed: true }
         : { allowed: false, reason: 'Only church staff can generate or revoke member links.' };
 
     case 'send_broadcast_sms':
-      return role === 'platform_admin' || role === 'admin' || role === 'accountant'
+      return role === 'platform_admin' || role === 'accountant'
         ? { allowed: true }
-        : { allowed: false, reason: 'Only Accountants, Church Admins, and Platform Admins can send member broadcasts.' };
+        : { allowed: false, reason: 'Only Accountants and Platform Admins can send member broadcasts.' };
 
     default:
       return { allowed: false, reason: 'Action not permitted.' };
@@ -530,10 +529,9 @@ export function checkRolePermission(
 
 const ROLE_PRECEDENCE: Record<string, number> = {
   platform_admin: 0,
-  admin: 1,
-  accountant: 2,
-  collector: 3,
-  member: 4,
+  accountant: 1,
+  collector: 2,
+  member: 3,
 };
 
 /**
@@ -560,14 +558,14 @@ export function getHighestChurchRole(
 /**
  * Returns which staff roles the actor is permitted to assign within a church.
  * Accountants can assign 'collector' (from church members).
- * Admins and Platform Admins can assign 'collector', 'accountant', and 'admin'.
+ * Platform Admins can assign 'collector' and 'accountant'.
  */
 export function getAssignableStaffRoles(
   actorRole: UserRole | 'none',
   isPlatformAdmin = false
-): Array<'collector' | 'accountant' | 'admin'> {
-  if (isPlatformAdmin || actorRole === 'platform_admin' || actorRole === 'admin') {
-    return ['collector', 'accountant', 'admin'];
+): Array<'collector' | 'accountant'> {
+  if (isPlatformAdmin || actorRole === 'platform_admin') {
+    return ['collector', 'accountant'];
   }
   if (actorRole === 'accountant') {
     return ['collector'];
@@ -583,8 +581,8 @@ export function canManageStaffAssignmentStatus(
   targetRole: string,
   isPlatformAdmin = false
 ): boolean {
-  if (isPlatformAdmin || actorRole === 'platform_admin' || actorRole === 'admin') {
-    return targetRole === 'admin' || targetRole === 'accountant' || targetRole === 'collector';
+  if (isPlatformAdmin || actorRole === 'platform_admin') {
+    return targetRole === 'accountant' || targetRole === 'collector';
   }
   if (actorRole === 'accountant') {
     return targetRole === 'collector';

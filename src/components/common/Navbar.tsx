@@ -46,8 +46,6 @@ export const Navbar: React.FC<NavbarProps> = ({
     switch (role) {
       case 'platform_admin':
         return 'bg-purple-500/20 text-purple-300 border-purple-500/30';
-      case 'admin':
-        return 'bg-indigo-500/20 text-indigo-300 border-indigo-500/30';
       case 'accountant':
         return 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30';
       case 'collector':
@@ -63,8 +61,6 @@ export const Navbar: React.FC<NavbarProps> = ({
     switch (role) {
       case 'platform_admin':
         return 'Platform Admin';
-      case 'admin':
-        return 'Church Admin';
       case 'accountant':
         return 'Accountant';
       case 'collector':

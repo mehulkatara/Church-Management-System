@@ -123,12 +123,11 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({ onNavigate }) 
   const [loadError, setLoadError] = useState<string | null>(null);
 
   const isStaff =
-    activeRole === 'admin' ||
     activeRole === 'accountant' ||
     activeRole === 'collector' ||
     isPlatformAdmin;
   const isAdminOrAccountant =
-    activeRole === 'admin' || activeRole === 'accountant' || isPlatformAdmin;
+    activeRole === 'accountant' || isPlatformAdmin;
   const isMember = activeRole === 'member';
 
   // Reset selected FY and manual override when switching churches
@@ -814,7 +813,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({ onNavigate }) 
             </div>
           </div>
 
-          {/* Pending Approvals (Accountant, Church Admin, and Platform Admin only) */}
+          {/* Pending Approvals (Accountant and Platform Admin only) */}
           {isAdminOrAccountant && (
             <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-2">
               <span className="text-xs text-slate-400 font-medium block">

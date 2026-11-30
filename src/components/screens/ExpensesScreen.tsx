@@ -52,8 +52,7 @@ function getErrorMessage(err: unknown, fallback: string): string {
 
 export const ExpensesScreen: React.FC<ExpensesScreenProps> = ({ onNavigate }) => {
   const { activeChurch, activeRole, isPlatformAdmin } = useAuth();
-  const canManageExpenses =
-    isPlatformAdmin || activeRole === 'admin' || activeRole === 'accountant';
+  const canManageExpenses = isPlatformAdmin || activeRole === 'accountant';
 
   const activeCurrentFy = useMemo(() => getFinancialYear(new Date()), []);
   const [discoveredFyInputs, setDiscoveredFyInputs] = useState<string[]>([]);
@@ -505,10 +504,10 @@ export const ExpensesScreen: React.FC<ExpensesScreenProps> = ({ onNavigate }) =>
       <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 text-xs text-slate-300 space-y-2">
         <div className="flex items-center gap-2 text-amber-400 font-semibold text-sm">
           <AlertCircle className="w-4 h-4 shrink-0" />
-          <span>Admin or Accountant Access Required</span>
+          <span>Platform Admin or Accountant Access Required</span>
         </div>
         <p className="text-slate-400">
-          Church expenses and expense categories are restricted to Admins and Accountants.
+          Church expenses and expense categories are restricted to Platform Admins and Accountants.
         </p>
       </div>
     );

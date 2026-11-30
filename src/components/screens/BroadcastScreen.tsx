@@ -333,12 +333,11 @@ export const BroadcastScreen: React.FC<BroadcastScreenProps> = ({ onNavigate }) 
     }
 
     if (!isPreviewMode && (!gatewayStatus?.configured || !gatewayStatus.enabled)) {
-      const canOpenSettings =
-        effectiveRole === 'admin' || effectiveRole === 'platform_admin';
+      const canOpenSettings = effectiveRole === 'platform_admin';
       setFormError(
         canOpenSettings
           ? 'Android SMS Gateway is not enabled for this church. Configure or enable it under Church Settings -> SMS Delivery first.'
-          : 'Android SMS Gateway is not enabled for this church. Ask a Church Admin or Platform Admin to configure or enable it in Church Settings.'
+          : 'Android SMS Gateway is not enabled for this church. Ask a Platform Admin to configure or enable it in Church Settings.'
       );
       return;
     }
@@ -432,7 +431,7 @@ export const BroadcastScreen: React.FC<BroadcastScreenProps> = ({ onNavigate }) 
         <AlertTriangle className="w-8 h-8 text-amber-400 mx-auto" />
         <h2 className="text-base font-semibold text-white">Access Restricted</h2>
         <p className="text-xs text-slate-400">
-          Only Accountants, Church Admins, and Platform Admins can compose and broadcast member messages.
+          Only Accountants and Platform Admins can compose and broadcast member messages.
         </p>
       </div>
     );
@@ -477,13 +476,13 @@ export const BroadcastScreen: React.FC<BroadcastScreenProps> = ({ onNavigate }) 
                   : 'Android SMS Gateway Not Configured'}
               </strong>
               <span className="text-amber-200/80">
-                {effectiveRole === 'admin' || effectiveRole === 'platform_admin'
+                {effectiveRole === 'platform_admin'
                   ? 'Enable and save your Cloud Server credentials in Church Settings \u2192 SMS Delivery before sending live broadcasts.'
-                  : 'Ask a Church Admin or Platform Admin to enable and save Cloud Server credentials in Church Settings \u2192 SMS Delivery before sending live broadcasts.'}
+                  : 'Ask a Platform Admin to enable and save Cloud Server credentials in Church Settings \u2192 SMS Delivery before sending live broadcasts.'}
               </span>
             </div>
           </div>
-          {onNavigate && (effectiveRole === 'admin' || effectiveRole === 'platform_admin') && (
+          {onNavigate && effectiveRole === 'platform_admin' && (
             <button
               type="button"
               onClick={() => onNavigate('settings')}

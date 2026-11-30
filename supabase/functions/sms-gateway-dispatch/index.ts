@@ -171,7 +171,7 @@ async function getCallerChurchRoles(
     .maybeSingle();
 
   if (pa) {
-    return { isPlatformAdmin: true, role: 'admin' };
+    return { isPlatformAdmin: true, role: 'platform_admin' };
   }
 
   const { data: accessRows } = await serviceClient
@@ -182,7 +182,6 @@ async function getCallerChurchRoles(
     .eq('status', 'approved');
 
   const roles = (accessRows || []).map((r: { role: string }) => r.role);
-  if (roles.includes('admin')) return { isPlatformAdmin: false, role: 'admin' };
   if (roles.includes('accountant')) return { isPlatformAdmin: false, role: 'accountant' };
   if (roles.includes('collector')) return { isPlatformAdmin: false, role: 'collector' };
   if (roles.includes('member')) return { isPlatformAdmin: false, role: 'member' };
@@ -324,7 +323,7 @@ Deno.serve(async (req) => {
       }
 
       const { isPlatformAdmin, role } = await getCallerChurchRoles(serviceClient, user.id, churchId);
-      if (!isPlatformAdmin && !['admin', 'accountant', 'collector'].includes(role || '')) {
+      if (!isPlatformAdmin && !['accountant', 'collector'].includes(role || '')) {
         return jsonResponse(req, { error: 'Insufficient permissions to dispatch donation SMS.' }, 403);
       }
 
@@ -432,7 +431,7 @@ Deno.serve(async (req) => {
 
       if (!gateway || !gateway.enabled || !gateway.username || !gateway.password) {
         const msg = !gateway
-          ? 'Android SMS Gateway is not configured for this church yet. Ask a Church Admin or Platform Admin to configure it in Settings.'
+          ? 'Android SMS Gateway is not configured for this church yet. Ask a Platform Admin to configure it in Settings.'
           : 'Automatic SMS delivery is currently disabled in Church Settings.';
 
         await serviceClient
@@ -542,7 +541,7 @@ Deno.serve(async (req) => {
         user.id,
         job.church_id
       );
-      if (!isPlatformAdmin && !['admin', 'accountant', 'collector'].includes(role || '')) {
+      if (!isPlatformAdmin && !['accountant', 'collector'].includes(role || '')) {
         return jsonResponse(req, { error: 'Insufficient permissions to retry SMS job.' }, 403);
       }
 
@@ -662,7 +661,7 @@ Deno.serve(async (req) => {
         user.id,
         job.church_id
       );
-      if (!isPlatformAdmin && !['admin', 'accountant', 'collector'].includes(role || '')) {
+      if (!isPlatformAdmin && !['accountant', 'collector'].includes(role || '')) {
         return jsonResponse(req, { error: 'Insufficient permissions to sync SMS status.' }, 403);
       }
 
@@ -734,11 +733,11 @@ Deno.serve(async (req) => {
         return jsonResponse(req, { error: 'churchId and phone are required for test SMS.' }, 400);
       }
 
-      const { isPlatformAdmin, role } = await getCallerChurchRoles(serviceClient, user.id, churchId);
-      if (!isPlatformAdmin && role !== 'admin') {
+      const { isPlatformAdmin } = await getCallerChurchRoles(serviceClient, user.id, churchId);
+      if (!isPlatformAdmin) {
         return jsonResponse(
           req,
-          { error: 'Only Church Admins or Platform Admins can send test SMS messages.' },
+          { error: 'Only Platform Admins can send test SMS messages.' },
           403
         );
       }
@@ -873,10 +872,10 @@ Deno.serve(async (req) => {
       }
 
       const { isPlatformAdmin, role } = await getCallerChurchRoles(serviceClient, user.id, churchId);
-      if (!isPlatformAdmin && !['admin', 'accountant'].includes(role || '')) {
+      if (!isPlatformAdmin && role !== 'accountant') {
         return jsonResponse(
           req,
-          { error: 'Only Accountants, Church Admins, and Platform Admins can send member broadcasts.' },
+          { error: 'Only Accountants and Platform Admins can send member broadcasts.' },
           403
         );
       }

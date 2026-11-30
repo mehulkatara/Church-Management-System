@@ -59,7 +59,7 @@ export const MembersScreen: React.FC = () => {
   const [isEditModalOpen, setIsEditModalOpen] = useState(false);
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
 
-  // Status Change State (Church Admin, Platform Admin, or Accountant)
+  // Status Change State (Platform Admin or Accountant)
   const [isStatusModalOpen, setIsStatusModalOpen] = useState(false);
   const [statusTargetMember, setStatusTargetMember] = useState<Member | null>(null);
   const [statusNewValue, setStatusNewValue] = useState<MembershipStatus>('inactive');
@@ -95,11 +95,11 @@ export const MembersScreen: React.FC = () => {
     'change_member_status'
   ).allowed;
 
-  const canCreateMember = isPlatformAdmin || activeRole === 'admin' || activeRole === 'accountant';
+  const canCreateMember = isPlatformAdmin || activeRole === 'accountant';
   const canEditVillage =
-    isPlatformAdmin || activeRole === 'admin' || activeRole === 'accountant' || activeRole === 'collector';
+    isPlatformAdmin || activeRole === 'accountant' || activeRole === 'collector';
   const canEditGender =
-    isPlatformAdmin || activeRole === 'admin' || activeRole === 'accountant' || activeRole === 'collector';
+    isPlatformAdmin || activeRole === 'accountant' || activeRole === 'collector';
   const canManageShareLinks = checkRolePermission(
     isPlatformAdmin ? 'platform_admin' : activeRole,
     'manage_member_share_links'
@@ -331,7 +331,7 @@ export const MembersScreen: React.FC = () => {
     setFieldErrors({});
   };
 
-  // Open Status Change Reason Modal (Church Admin, Platform Admin, or Accountant)
+  // Open Status Change Reason Modal (Platform Admin or Accountant)
   const openStatusChangeModal = (member: Member) => {
     setStatusTargetMember(member);
     setStatusNewValue(member.membership_status === 'active' ? 'inactive' : 'active');
@@ -581,11 +581,11 @@ export const MembersScreen: React.FC = () => {
             <Lock className="w-3.5 h-3.5 text-amber-400" />
             {canChangeMemberStatus ? (
               <span className="text-emerald-400">
-                Membership status toggles enabled (Admin / Accountant)
+                Membership status toggles enabled (Platform Admin / Accountant)
               </span>
             ) : (
               <span className="text-slate-400">
-                Membership status changes restricted to Church Admins and Accountants
+                Membership status changes restricted to Platform Admins and Accountants
               </span>
             )}
           </span>
@@ -866,8 +866,8 @@ export const MembersScreen: React.FC = () => {
                 {buildChurchMemberPrefix(activeChurch?.code)}1
               </span>{' '}
               (existing member IDs remain unchanged) and an initial status of{' '}
-              <strong className="text-slate-200">Active</strong>. Church Admins, Platform Admins,
-              and Accountants can subsequently change membership status.
+              <strong className="text-slate-200">Active</strong>. Platform Admins and Accountants can
+              subsequently change membership status.
             </p>
 
             <div className="flex items-center justify-end gap-3 pt-3 border-t border-slate-800">
@@ -1031,7 +1031,7 @@ export const MembersScreen: React.FC = () => {
           }}
           onConfirm={handleConfirmStatusChange}
           title={`Change Membership Status to ${statusNewValue.toUpperCase()}`}
-          description={`Only Church Admins, Platform Admins, and Accountants may change member status. Marking a member Inactive does not cancel valid historical donations or delete ranking history. Reason is permanently logged in the audit trail.`}
+          description={`Only Platform Admins and Accountants may change member status. Marking a member Inactive does not cancel valid historical donations or delete ranking history. Reason is permanently logged in the audit trail.`}
           confirmLabel={`Mark as ${statusNewValue.toUpperCase()}`}
           isDestructive={statusNewValue === 'inactive'}
           isLoading={isStatusLoading}

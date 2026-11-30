@@ -75,7 +75,7 @@ export const SettingsScreen: React.FC = () => {
   const [slugError, setSlugError] = useState<string | null>(null);
   const [copiedLink, setCopiedLink] = useState(false);
 
-  // Leaderboard Privacy & Visibility State (Platform Admin & Church Admin only)
+  // Leaderboard Privacy & Visibility State (Platform Admin only)
   const [lbPrefs, setLbPrefs] = useState<LeaderboardPreferences>({
     ...DEFAULT_LEADERBOARD_PREFERENCES,
   });
@@ -100,7 +100,7 @@ export const SettingsScreen: React.FC = () => {
   const [isSendingTest, setIsSendingTest] = useState(false);
   const [testResult, setTestResult] = useState<{ ok: boolean; text: string } | null>(null);
 
-  // UrlVanish Member Link Shortener State (Platform Admin & Church Admin only)
+  // UrlVanish Member Link Shortener State (Platform Admin only)
   const [urlShortenerStatus, setUrlShortenerStatus] =
     useState<ChurchUrlShortenerStatus | null>(null);
   const [isLoadingUrlShortener, setIsLoadingUrlShortener] = useState(false);
@@ -116,7 +116,7 @@ export const SettingsScreen: React.FC = () => {
     setSlugError(null);
   }, [activeChurch?.id, activeChurch?.slug]);
 
-  const canEditChurchSettings = isPlatformAdmin || activeRole === 'admin';
+  const canEditChurchSettings = isPlatformAdmin;
   const canConfigureUrlShortener = canEditChurchSettings;
   const canViewSmsStatus = canEditChurchSettings;
 
@@ -481,10 +481,9 @@ export const SettingsScreen: React.FC = () => {
         <div className="w-12 h-12 rounded-2xl bg-amber-500/10 border border-amber-500/20 text-amber-400 flex items-center justify-center mx-auto">
           <ShieldAlert className="w-6 h-6" />
         </div>
-        <h1 className="text-lg font-bold text-white">Admin Access Required</h1>
+        <h1 className="text-lg font-bold text-white">Platform Admin Access Required</h1>
         <p className="text-xs text-slate-400 leading-relaxed">
           Church Administration Settings are restricted to{' '}
-          <strong className="text-slate-200">Church Admins</strong> and{' '}
           <strong className="text-slate-200">Platform Admins</strong>.
         </p>
       </div>
@@ -625,7 +624,7 @@ export const SettingsScreen: React.FC = () => {
           </div>
         </div>
 
-        {/* Leaderboard Privacy & Visibility (Admin only) */}
+        {/* Leaderboard Privacy & Visibility (Platform Admin only) */}
         <div className="pt-4 border-t border-slate-800 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2 text-white font-semibold">
@@ -644,13 +643,12 @@ export const SettingsScreen: React.FC = () => {
           <p className="text-slate-400 text-[11px] leading-relaxed">
             Control whether donor names are partially masked and whether the leaderboard appears in
             the signed-in Member view and single-use Member Portal links. Church staff (Platform
-            Admins, Church Admins, Accountants, and Collectors) always retain full unmasked access.
+            Admins, Accountants, and Collectors) always retain full unmasked access.
           </p>
 
           {!canEditChurchSettings ? (
             <div className="p-3 bg-slate-950 rounded-xl border border-slate-800 text-[11px] text-slate-400">
-              Only Church Admins and Platform Admins can update leaderboard visibility and name
-              masking preferences.
+              Only Platform Admins can update leaderboard visibility and name masking preferences.
             </div>
           ) : (
             <div className="space-y-4">
@@ -804,7 +802,7 @@ export const SettingsScreen: React.FC = () => {
 
           {!canViewSmsStatus ? (
             <div className="p-3 bg-slate-950 rounded-xl border border-slate-800 text-[11px] text-slate-400">
-              Automatic receipt SMS is managed by your Church Admin or Platform Admin.
+              Automatic receipt SMS is managed by your Platform Admin.
             </div>
           ) : !canEditChurchSettings ? (
             <div className="p-3.5 bg-slate-950 rounded-xl border border-slate-800 space-y-1.5 text-[11px]">
@@ -1060,7 +1058,7 @@ export const SettingsScreen: React.FC = () => {
 
           {!canConfigureUrlShortener ? (
             <div className="p-3 bg-slate-950 rounded-xl border border-slate-800 text-[11px] text-slate-400">
-              Only Church Admins and Platform Admins can configure or manage the UrlVanish API key.
+              Only Platform Admins can configure or manage the UrlVanish API key.
               Member portal links still shorten automatically when generated.
             </div>
           ) : (

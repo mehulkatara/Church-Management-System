@@ -52,9 +52,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
 }) => {
   const { activeRole, isPlatformAdmin, churchPendingRequests, leaderboardPreferences } = useAuth();
 
-  const isStaff = activeRole === 'admin' || activeRole === 'accountant' || 'collector' === activeRole || isPlatformAdmin;
-  const isAccountantOrAdmin = activeRole === 'admin' || activeRole === 'accountant' || isPlatformAdmin;
-  const isAdmin = activeRole === 'admin' || isPlatformAdmin;
+  const isStaff = activeRole === 'accountant' || 'collector' === activeRole || isPlatformAdmin;
+  const isAccountantOrAdmin = activeRole === 'accountant' || isPlatformAdmin;
+  const isAdmin = isPlatformAdmin;
   const isMember = activeRole === 'member';
   const showLeaderboardNav = !(
     isMember &&
@@ -126,7 +126,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           </>
         )}
 
-        {/* Approvals (Accountant, Church Admin, and Platform Admin) */}
+        {/* Approvals (Accountant and Platform Admin) */}
         {isAccountantOrAdmin && (
           <button onClick={() => handleNav('approvals')} className={navItemClass('approvals')}>
             <div className="flex items-center gap-2.5">
@@ -199,7 +199,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           </button>
         )}
 
-        {/* Administration (Accountants see Staff & Permissions; Admins also see Churches & Settings) */}
+        {/* Administration (Accountants see Staff & Permissions; Platform Admins also see Churches & Settings) */}
         {isAccountantOrAdmin && (
           <>
             <div className="pt-3 pb-1 px-3 text-[10px] font-semibold text-slate-400 uppercase tracking-wider">

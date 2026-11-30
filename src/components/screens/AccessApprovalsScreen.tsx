@@ -93,8 +93,7 @@ const EMPTY_CHOICES: Record<ReviewFieldKey, MergeChoice | null> = {
 export const AccessApprovalsScreen: React.FC = () => {
   const { activeChurch, activeRole, isPlatformAdmin, refreshUserData, refreshPendingApprovals } =
     useAuth();
-  const canReviewApprovals =
-    isPlatformAdmin || activeRole === 'admin' || activeRole === 'accountant';
+  const canReviewApprovals = isPlatformAdmin || activeRole === 'accountant';
 
   const [requests, setRequests] = useState<AccessRequest[]>([]);
   const [members, setMembers] = useState<Member[]>([]);
@@ -614,10 +613,10 @@ export const AccessApprovalsScreen: React.FC = () => {
       <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 text-xs text-slate-300 space-y-2">
         <div className="flex items-center gap-2 text-amber-400 font-semibold text-sm">
           <AlertCircle className="w-4 h-4 shrink-0" />
-          <span>Accountant or Admin Access Required</span>
+          <span>Accountant or Platform Admin Access Required</span>
         </div>
         <p className="text-slate-400">
-          Member access approvals are restricted to Church Accountants, Church Admins, and Platform Admins.
+          Member access approvals are restricted to Church Accountants and Platform Admins.
         </p>
       </div>
     );

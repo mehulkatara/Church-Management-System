@@ -55,7 +55,7 @@ type ReportType =
 export const ReportsScreen: React.FC = () => {
   const { activeChurch, activeRole, isPlatformAdmin, user } = useAuth();
 
-  const isStaff = activeRole === 'admin' || activeRole === 'accountant' || isPlatformAdmin;
+  const isStaff = activeRole === 'accountant' || isPlatformAdmin;
   const isMember = activeRole === 'member';
 
   const activeCurrentFy = useMemo(() => getFinancialYear(new Date()), []);

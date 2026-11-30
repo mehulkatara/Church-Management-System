@@ -24,7 +24,7 @@ interface StaffAssignmentItem {
   id: string;
   church_id: string;
   user_id: string;
-  role: 'admin' | 'accountant' | 'collector';
+  role: 'accountant' | 'collector';
   status: 'approved' | 'suspended';
   granted_at: string;
   granted_by: string | null;
@@ -71,13 +71,13 @@ export const StaffManagementScreen: React.FC = () => {
   const [selectionSource, setSelectionSource] = useState<'member' | 'profile'>('member');
   const [memberSearch, setMemberSearch] = useState('');
   const [selectedUserId, setSelectedUserId] = useState('');
-  const [selectedRole, setSelectedRole] = useState<'admin' | 'accountant' | 'collector'>('collector');
+  const [selectedRole, setSelectedRole] = useState<'accountant' | 'collector'>('collector');
   const [notes, setNotes] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [togglingId, setTogglingId] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  const isAdminOrPlatform = isPlatformAdmin || activeRole === 'admin';
+  const isAdminOrPlatform = isPlatformAdmin;
   const isAccountantOnly = !isAdminOrPlatform && activeRole === 'accountant';
   const assignableRoles = getAssignableStaffRoles(activeRole, isPlatformAdmin);
   const canManageStaff = checkRolePermission(
@@ -233,7 +233,7 @@ export const StaffManagementScreen: React.FC = () => {
             .from('church_access')
             .select('*, profile:profiles(*)')
             .eq('church_id', activeChurch.id)
-            .in('role', ['admin', 'accountant', 'collector']);
+            .in('role', ['accountant', 'collector']);
 
           if (fallbackAssignments) {
             setAssignments(
@@ -241,7 +241,7 @@ export const StaffManagementScreen: React.FC = () => {
                 id: String(row.id),
                 church_id: String(row.church_id),
                 user_id: String(row.user_id),
-                role: row.role as 'admin' | 'accountant' | 'collector',
+                role: row.role as 'accountant' | 'collector',
                 status: row.status as 'approved' | 'suspended',
                 granted_at: String(row.granted_at || ''),
                 granted_by: row.granted_by ? String(row.granted_by) : null,
@@ -308,7 +308,7 @@ export const StaffManagementScreen: React.FC = () => {
     e.preventDefault();
     if (!activeChurch || !selectedUserId) return;
 
-    const effectiveRole: 'admin' | 'accountant' | 'collector' = isAccountantOnly
+    const effectiveRole: 'accountant' | 'collector' = isAccountantOnly
       ? 'collector'
       : selectedRole;
 
@@ -443,7 +443,7 @@ export const StaffManagementScreen: React.FC = () => {
         <Lock className="w-8 h-8 text-amber-400 mx-auto" />
         <h2 className="text-sm font-semibold text-white">Staff Access Management Restricted</h2>
         <p className="text-xs text-slate-400">
-          Only Church Admins and Accountants can manage church staff and collector access.
+          Only Platform Admins and Accountants can manage church staff and collector access.
         </p>
       </div>
     );
@@ -491,7 +491,7 @@ export const StaffManagementScreen: React.FC = () => {
               <span className="text-[11px] text-slate-400">
                 You can promote any active, verified member of {activeChurch?.name} to{' '}
                 <strong className="text-sky-300">Collector</strong> (allows recording donations) and
-                suspend or restore Collector access. Admin &amp; Accountant roles remain managed by Church Admins.
+                suspend or restore Collector access. Accountant roles remain managed by Platform Admins.
               </span>
             </div>
           </div>
@@ -572,9 +572,7 @@ export const StaffManagementScreen: React.FC = () => {
                       <td className="py-3 px-4">
                         <span
                           className={`px-2 py-0.5 rounded text-[10px] uppercase font-mono font-semibold border ${
-                            item.role === 'admin'
-                              ? 'bg-indigo-500/15 text-indigo-300 border-indigo-500/30'
-                              : item.role === 'accountant'
+                            item.role === 'accountant'
                               ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
                               : 'bg-sky-500/15 text-sky-300 border-sky-500/30'
                           }`}
@@ -614,7 +612,7 @@ export const StaffManagementScreen: React.FC = () => {
                               : 'Restore Access'}
                           </button>
                         ) : (
-                          <span className="text-[11px] text-slate-500">Admin managed</span>
+                          <span className="text-[11px] text-slate-500">Platform Admin managed</span>
                         )}
                       </td>
                     </tr>
@@ -769,7 +767,7 @@ export const StaffManagementScreen: React.FC = () => {
                 id="assign-role-select"
                 value={isAccountantOnly ? 'collector' : selectedRole}
                 onChange={(e) =>
-                  setSelectedRole(e.target.value as 'admin' | 'accountant' | 'collector')
+                  setSelectedRole(e.target.value as 'accountant' | 'collector')
                 }
                 disabled={isAccountantOnly}
                 required
@@ -782,9 +780,6 @@ export const StaffManagementScreen: React.FC = () => {
                   <option value="accountant">
                     Accountant (Maintains members, approvals, collectors, reports)
                   </option>
-                )}
-                {assignableRoles.includes('admin') && (
-                  <option value="admin">Church Admin (Manages church staff &amp; settings)</option>
                 )}
               </select>
               {isAccountantOnly && (

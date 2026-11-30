@@ -20,7 +20,7 @@ import {
 
 export const NotificationStatusScreen: React.FC = () => {
   const { activeChurch, activeRole, isPlatformAdmin } = useAuth();
-  const canConfigureSettings = isPlatformAdmin || activeRole === 'admin';
+  const canConfigureSettings = isPlatformAdmin;
 
   const [gatewayStatus, setGatewayStatus] = useState<AndroidSmsGatewayStatus | null>(null);
   const [jobs, setJobs] = useState<NotificationJob[]>([]);
@@ -207,7 +207,7 @@ export const NotificationStatusScreen: React.FC = () => {
                 </>
               ) : (
                 <>
-                  Ask a Church Admin or Platform Admin to configure your Cloud Server credentials
+                  Ask a Platform Admin to configure your Cloud Server credentials
                   from the Android SMS Gateway app under{' '}
                   <strong>Church Settings &rarr; SMS Delivery</strong>.
                 </>

@@ -372,7 +372,7 @@ export const AuthProvider: React.FC<{
           role: 'accountant',
           status: 'approved',
           granted_at: baseDate,
-          granted_by: 'admin',
+          granted_by: 'platform_admin',
           notes: 'Assigned Church Accountant',
           church: targetChurch,
         };
@@ -424,7 +424,7 @@ export const AuthProvider: React.FC<{
         return true;
       }
 
-      if (persona === 'admin') {
+      if (persona === 'admin' || persona === 'platform_admin') {
         const mockUser = {
           id: 'u-admin-003',
           email: 'admin@bethel.org',
@@ -869,7 +869,7 @@ export const AuthProvider: React.FC<{
 
   const canReviewAccessApprovals = useMemo<boolean>(() => {
     if (!activeChurch || !user) return false;
-    return isPlatformAdmin || activeRole === 'admin' || activeRole === 'accountant';
+    return isPlatformAdmin || activeRole === 'accountant';
   }, [activeChurch, user, isPlatformAdmin, activeRole]);
 
   const refreshPendingApprovals = useCallback(async () => {

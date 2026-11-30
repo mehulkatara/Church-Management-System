@@ -124,7 +124,7 @@ async function isAuthorizedChurchStaff(
     .eq('status', 'approved');
 
   const roles = (accessRows || []).map((r: { role: string }) => r.role);
-  return roles.some((role: string) => ['admin', 'accountant', 'collector'].includes(role));
+  return roles.some((role: string) => ['accountant', 'collector'].includes(role));
 }
 
 Deno.serve(async (req) => {

@@ -73,7 +73,7 @@ const MainAppContent: React.FC<{
     !leaderboardPreferences.show_to_members
   );
 
-  const canAccessChurchSettings = isPlatformAdmin || activeRole === 'admin';
+  const canAccessChurchSettings = isPlatformAdmin;
 
   useEffect(() => {
     if (!canViewLeaderboard && currentScreen === 'leaderboard') {

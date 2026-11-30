@@ -63,7 +63,6 @@ export const LeaderboardScreen: React.FC = () => {
 
   const isStaff =
     isPlatformAdmin ||
-    activeRole === 'admin' ||
     activeRole === 'accountant' ||
     activeRole === 'collector';
 

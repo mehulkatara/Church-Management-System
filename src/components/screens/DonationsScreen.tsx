@@ -100,7 +100,7 @@ export const DonationsScreen: React.FC = () => {
     editReceiptDigits
   );
 
-  const canEditOrCancel = isPlatformAdmin || activeRole === 'admin' || activeRole === 'accountant';
+  const canEditOrCancel = isPlatformAdmin || activeRole === 'accountant';
 
   // Reset selected FY and discovered bounds when active church changes
   useEffect(() => {

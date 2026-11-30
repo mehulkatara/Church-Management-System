@@ -2,7 +2,7 @@
  * Database Types for Church Management System
  */
 
-export type UserRole = 'platform_admin' | 'admin' | 'accountant' | 'collector' | 'member';
+export type UserRole = 'platform_admin' | 'accountant' | 'collector' | 'member';
 export type MembershipStatus = 'active' | 'inactive';
 export type AccessStatus = 'draft' | 'pending' | 'approved' | 'rejected' | 'returned_for_correction' | 'suspended';
 export type Gender = 'male' | 'female' | 'other' | 'prefer_not_to_say';
@@ -44,7 +44,7 @@ export interface ChurchAccess {
   id: string;
   church_id: string;
   user_id: string;
-  role: 'admin' | 'accountant' | 'collector' | 'member';
+  role: 'accountant' | 'collector' | 'member';
   status: 'approved' | 'suspended';
   granted_at: string;
   granted_by: string | null;

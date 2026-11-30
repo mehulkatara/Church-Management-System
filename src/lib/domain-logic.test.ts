@@ -180,30 +180,30 @@ test('Competition ranking logic: 1, 2, 2, 4 ties and active-only member filterin
   assert.equal(ranked[3].rank, 4);
 });
 
-test('Admin, Platform Admin, and Accountant member status change rule enforcement', () => {
+test('Platform Admin and Accountant member status change rule enforcement', () => {
   // Case 1: Platform Admin -> ALLOWED
-  const platformAdminActor = { isPlatformAdmin: true, churchRoles: ['admin'] };
+  const platformAdminActor = { isPlatformAdmin: true, churchRoles: [] };
   const res1 = validateMemberStatusChange(platformAdminActor, 'active', 'inactive', 'Moved away');
   assert.equal(res1.allowed, true);
 
-  // Case 2: Church Admin without Accountant role -> ALLOWED
-  const churchAdminActor = { isPlatformAdmin: false, churchRoles: ['admin'] };
-  const res2 = validateMemberStatusChange(churchAdminActor, 'active', 'inactive', 'Moved away');
+  // Case 2: Accountant with valid reason -> ALLOWED
+  const accountantActor = { isPlatformAdmin: false, churchRoles: ['accountant'] };
+  const res2 = validateMemberStatusChange(accountantActor, 'active', 'inactive', 'Relocated to another city');
   assert.equal(res2.allowed, true);
 
   // Case 3: Collector -> REJECTED
   const collectorActor = { isPlatformAdmin: false, churchRoles: ['collector'] };
   const res3 = validateMemberStatusChange(collectorActor, 'active', 'inactive', 'Moved away');
   assert.equal(res3.allowed, false);
-  assert.match(res3.error || '', /Admins.*Accountants/i);
+  assert.match(res3.error || '', /Platform Admins.*Accountants/i);
 
-  // Case 4: Accountant with valid reason -> ALLOWED
-  const accountantActor = { isPlatformAdmin: false, churchRoles: ['accountant'] };
-  const res4 = validateMemberStatusChange(accountantActor, 'active', 'inactive', 'Relocated to another city');
-  assert.equal(res4.allowed, true);
+  // Case 4: Legacy churchRoles: ['admin'] without platform admin flag -> REJECTED
+  const legacyActor = { isPlatformAdmin: false, churchRoles: ['admin'] };
+  const res4 = validateMemberStatusChange(legacyActor, 'active', 'inactive', 'Moved away');
+  assert.equal(res4.allowed, false);
 
   // Case 5: Missing reason -> REJECTED
-  const res5 = validateMemberStatusChange(churchAdminActor, 'active', 'inactive', '');
+  const res5 = validateMemberStatusChange(platformAdminActor, 'active', 'inactive', '');
   assert.equal(res5.allowed, false);
   assert.match(res5.error || '', /reason.*required/i);
 
@@ -213,10 +213,10 @@ test('Admin, Platform Admin, and Accountant member status change rule enforcemen
 });
 
 test('Role permission checks align with specifications', () => {
-  // Admins and Accountants can change member status; Collector and Member cannot
+  // Platform Admins and Accountants can change member status; Collector and Member cannot
   assert.equal(checkRolePermission('platform_admin', 'change_member_status').allowed, true);
-  assert.equal(checkRolePermission('admin', 'change_member_status').allowed, true);
   assert.equal(checkRolePermission('accountant', 'change_member_status').allowed, true);
+  assert.equal(checkRolePermission('collector', 'change_member_status').allowed, false);
   assert.equal(checkRolePermission('member', 'change_member_status').allowed, false);
 
   // Collector cannot create members
@@ -238,10 +238,13 @@ test('Role permission checks align with specifications', () => {
   assert.equal(checkRolePermission('member', 'view_own_donations_only').allowed, true);
   assert.equal(checkRolePermission('member', 'edit_gender').allowed, true);
 
-  // Church Administration Settings are strictly Admin-only (Platform Admin & Church Admin)
+  // Church Administration Settings, church creation, and full staff management are strictly Platform Admin-only
   assert.equal(checkRolePermission('platform_admin', 'configure_church_settings').allowed, true);
-  assert.equal(checkRolePermission('admin', 'configure_church_settings').allowed, true);
+  assert.equal(checkRolePermission('platform_admin', 'create_church').allowed, true);
+  assert.equal(checkRolePermission('platform_admin', 'manage_staff_roles').allowed, true);
   assert.equal(checkRolePermission('accountant', 'configure_church_settings').allowed, false);
+  assert.equal(checkRolePermission('accountant', 'create_church').allowed, false);
+  assert.equal(checkRolePermission('accountant', 'manage_staff_roles').allowed, false);
   assert.equal(checkRolePermission('collector', 'configure_church_settings').allowed, false);
   assert.equal(checkRolePermission('member', 'configure_church_settings').allowed, false);
   assert.equal(checkRolePermission('none', 'configure_church_settings').allowed, false);
@@ -532,19 +535,19 @@ test('Village / City suggestions deduplicate case-insensitively and allow adding
 
 test('Accountant can assign and toggle Collector access while role precedence elevates promoted members', () => {
   assert.equal(checkRolePermission('accountant', 'assign_collector_role').allowed, true);
-  assert.equal(checkRolePermission('admin', 'assign_collector_role').allowed, true);
+  assert.equal(checkRolePermission('platform_admin', 'assign_collector_role').allowed, true);
   assert.equal(checkRolePermission('collector', 'assign_collector_role').allowed, false);
   assert.equal(checkRolePermission('member', 'assign_collector_role').allowed, false);
 
   assert.deepEqual(getAssignableStaffRoles('accountant'), ['collector']);
-  assert.deepEqual(getAssignableStaffRoles('admin'), ['collector', 'accountant', 'admin']);
+  assert.deepEqual(getAssignableStaffRoles('platform_admin', true), ['collector', 'accountant']);
   assert.deepEqual(getAssignableStaffRoles('collector'), []);
 
-  // Accountant can toggle collector status, NOT admin or accountant status
+  // Accountant can toggle collector status, NOT accountant status
   assert.equal(canManageStaffAssignmentStatus('accountant', 'collector'), true);
   assert.equal(canManageStaffAssignmentStatus('accountant', 'accountant'), false);
-  assert.equal(canManageStaffAssignmentStatus('accountant', 'admin'), false);
-  assert.equal(canManageStaffAssignmentStatus('admin', 'accountant'), true);
+  assert.equal(canManageStaffAssignmentStatus('platform_admin', 'accountant', true), true);
+  assert.equal(canManageStaffAssignmentStatus('platform_admin', 'collector', true), true);
 
   // When a church member is also assigned Collector, highest role resolves to collector
   assert.equal(getHighestChurchRole(['member', 'collector']), 'collector');
@@ -576,7 +579,6 @@ import {
 
 test('All church staff including Collector can manage single-use member share links; Member cannot', () => {
   assert.equal(checkRolePermission('platform_admin', 'manage_member_share_links').allowed, true);
-  assert.equal(checkRolePermission('admin', 'manage_member_share_links').allowed, true);
   assert.equal(checkRolePermission('accountant', 'manage_member_share_links').allowed, true);
   assert.equal(checkRolePermission('collector', 'manage_member_share_links').allowed, true);
   assert.equal(checkRolePermission('member', 'manage_member_share_links').allowed, false);
@@ -1092,18 +1094,16 @@ test('Supabase error extractor formats PostgrestError plain objects and RLS/JWT 
 test('Only Platform Admin can switch active churches; all other roles are blocked', () => {
   assert.equal(canSwitchActiveChurch('platform_admin', true), true);
   assert.equal(canSwitchActiveChurch('platform_admin', false), true);
-  assert.equal(canSwitchActiveChurch('admin', true), true);
+  assert.equal(canSwitchActiveChurch('accountant', true), true);
 
-  assert.equal(canSwitchActiveChurch('admin', false), false);
   assert.equal(canSwitchActiveChurch('accountant', false), false);
   assert.equal(canSwitchActiveChurch('collector', false), false);
   assert.equal(canSwitchActiveChurch('member', false), false);
   assert.equal(canSwitchActiveChurch('none', false), false);
 });
 
-test('Member SMS broadcast permission allows Accountant, Church Admin, and Platform Admin only', () => {
+test('Member SMS broadcast permission allows Accountant and Platform Admin only', () => {
   assert.equal(checkRolePermission('accountant', 'send_broadcast_sms').allowed, true);
-  assert.equal(checkRolePermission('admin', 'send_broadcast_sms').allowed, true);
   assert.equal(checkRolePermission('platform_admin', 'send_broadcast_sms').allowed, true);
 
   assert.equal(checkRolePermission('collector', 'send_broadcast_sms').allowed, false);
