@@ -50,17 +50,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
   isMobileOpen,
   onCloseMobile,
 }) => {
-  const { activeRole, isPlatformAdmin, churchPendingRequests, leaderboardPreferences } = useAuth();
+  const { activeRole, isPlatformAdmin, churchPendingRequests } = useAuth();
 
   const isStaff = activeRole === 'accountant' || 'collector' === activeRole || isPlatformAdmin;
   const isAccountantOrAdmin = activeRole === 'accountant' || isPlatformAdmin;
   const isAdmin = isPlatformAdmin;
   const isMember = activeRole === 'member';
-  const showLeaderboardNav = !(
-    isMember &&
-    !isPlatformAdmin &&
-    !leaderboardPreferences.show_to_members
-  );
+  const showLeaderboardNav = isStaff;
 
   const handleNav = (screen: ScreenId) => {
     onSelectScreen(screen);

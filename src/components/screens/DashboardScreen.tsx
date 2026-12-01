@@ -16,7 +16,6 @@ import {
   formatIndianDisplayDate,
   formatINR,
   formatReceiptDisplay,
-  calculateRankings,
   computeCurrentMonthSummary,
   computeYearOverYearDelta,
   extractSupabaseErrorMessage,
@@ -31,6 +30,7 @@ import {
   type DashboardExpenseInput,
 } from '../../lib/domain-logic';
 import { DashboardAnalytics } from '../dashboard/DashboardAnalytics';
+import { MemberDashboardLeaderboard } from '../dashboard/MemberDashboardLeaderboard';
 import {
   PlusCircle,
   FileSpreadsheet,
@@ -114,7 +114,6 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({ onNavigate }) 
   const [activeExpenseCount, setActiveExpenseCount] = useState(0);
   const [activeMemberCount, setActiveMemberCount] = useState(0);
   const [inactiveMemberCount, setInactiveMemberCount] = useState(0);
-  const [userRank, setUserRank] = useState<number | null>(null);
   const [userTotalGiving, setUserTotalGiving] = useState(0);
   const [prevUserTotalGiving, setPrevUserTotalGiving] = useState(0);
   const [recentDonations, setRecentDonations] = useState<DashboardDonationRow[]>([]);
@@ -338,52 +337,22 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({ onNavigate }) 
           if (cancelled) return;
 
           if (link) {
-            const [memberTwoYearDonations, allFyDonations] = await Promise.all([
-              fetchAllPages<DashboardDonationRow>((from, to) =>
-                client
-                  .from('donations')
-                  .select(
-                    'id, receipt_number, donation_date, amount, created_at, deleted_at, category:donation_categories(name)'
-                  )
-                  .eq('church_id', activeChurch.id)
-                  .eq('member_id', link.member_id)
-                  .is('deleted_at', null)
-                  .gte('donation_date', previousFyInfo.startDate)
-                  .lte('donation_date', selectedFyInfo.endDate)
-                  .order('donation_date', { ascending: false })
-                  .order('created_at', { ascending: false })
-                  .order('id', { ascending: true })
-                  .range(from, to)
-              ),
-              fetchAllPages<{
-                member_id: string;
-                amount: number | string;
-                donation_date: string;
-                deleted_at?: string | null;
-                member?:
-                  | {
-                      full_name?: string | null;
-                      membership_status?: string | null;
-                    }
-                  | Array<{
-                      full_name?: string | null;
-                      membership_status?: string | null;
-                    }>
-                  | null;
-              }>((from, to) =>
-                client
-                  .from('donations')
-                  .select(
-                    'member_id, amount, donation_date, deleted_at, member:members(full_name, membership_status)'
-                  )
-                  .eq('church_id', activeChurch.id)
-                  .is('deleted_at', null)
-                  .gte('donation_date', selectedFyInfo.startDate)
-                  .lte('donation_date', selectedFyInfo.endDate)
-                  .order('id', { ascending: true })
-                  .range(from, to)
-              ),
-            ]);
+            const memberTwoYearDonations = await fetchAllPages<DashboardDonationRow>((from, to) =>
+              client
+                .from('donations')
+                .select(
+                  'id, receipt_number, donation_date, amount, created_at, deleted_at, category:donation_categories(name)'
+                )
+                .eq('church_id', activeChurch.id)
+                .eq('member_id', link.member_id)
+                .is('deleted_at', null)
+                .gte('donation_date', previousFyInfo.startDate)
+                .lte('donation_date', selectedFyInfo.endDate)
+                .order('donation_date', { ascending: false })
+                .order('created_at', { ascending: false })
+                .order('id', { ascending: true })
+                .range(from, to)
+            );
 
             if (cancelled) return;
 
@@ -406,52 +375,12 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({ onNavigate }) 
             setUserTotalGiving(myTotal);
             setPrevUserTotalGiving(myPrevTotal);
             setRecentDonations(selectedRows.slice(0, 5));
-
-            const donorTotals = new Map<
-              string,
-              {
-                memberId: string;
-                memberName: string;
-                totalAmount: number;
-                isActive: boolean;
-              }
-            >();
-
-            for (const d of allFyDonations) {
-              if (
-                d.deleted_at ||
-                !isDateWithinRange(
-                  d.donation_date,
-                  selectedFyInfo.startDate,
-                  selectedFyInfo.endDate
-                )
-              ) {
-                continue;
-              }
-              const memberInfo = Array.isArray(d.member) ? d.member[0] : d.member;
-              const isMemberActive = memberInfo?.membership_status === 'active';
-              if (!isMemberActive) continue;
-
-              const existing = donorTotals.get(d.member_id) || {
-                memberId: d.member_id,
-                memberName: memberInfo?.full_name || 'Member',
-                totalAmount: 0,
-                isActive: true,
-              };
-              existing.totalAmount += Number(d.amount) || 0;
-              donorTotals.set(d.member_id, existing);
-            }
-
-            const ranked = calculateRankings(Array.from(donorTotals.values()));
-            const meRank = ranked.find((r) => r.memberId === link.member_id);
-            setUserRank(meRank ? meRank.rank : null);
           } else {
             setFyDonations([]);
             setPrevFyDonations([]);
             setUserTotalGiving(0);
             setPrevUserTotalGiving(0);
             setRecentDonations([]);
-            setUserRank(null);
           }
         }
       } catch (err) {
@@ -836,7 +765,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({ onNavigate }) 
 
       {/* MEMBER METRICS */}
       {isMember && (
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-2">
             <span className="text-xs text-slate-400 font-medium block">
               My FY Contributions ({selectedFyInfo.fyCode})
@@ -864,32 +793,30 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({ onNavigate }) 
             </span>
           </div>
 
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-2">
-            <span className="text-xs text-slate-400 font-medium block">
-              My Giving Rank
-            </span>
-            <div className="text-2xl font-bold font-mono tabular-nums text-sky-400">
-              {isLoading ? '—' : userRank ? `#${userRank}` : 'Not Ranked'}
-            </div>
-            <span className="text-[11px] text-slate-500 font-mono block">
-              Competition ranking in {selectedFyInfo.label}
-            </span>
-          </div>
-
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-2">
+          <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-2 flex flex-col justify-between">
             <span className="text-xs text-slate-400 font-medium block">
               Financial Statement
             </span>
             <button
               type="button"
               onClick={() => onNavigate('reports')}
-              className="mt-1 w-full bg-slate-800 hover:bg-slate-700 text-white font-semibold text-xs py-2 px-4 rounded-xl border border-slate-700 transition-colors flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
+              className="mt-1 w-full bg-slate-800 hover:bg-slate-700 text-white font-semibold text-xs py-2.5 px-4 rounded-xl border border-slate-700 transition-colors flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
             >
               <FileSpreadsheet className="w-3.5 h-3.5 text-sky-400" />
               <span>Download PDF Statement</span>
             </button>
           </div>
         </div>
+      )}
+
+      {/* MEMBER EMBEDDED TOP 10 LEADERBOARD (Below summary cards, above analytics charts) */}
+      {isMember && activeChurch && (
+        <MemberDashboardLeaderboard
+          churchId={activeChurch.id}
+          fyLabel={selectedFyInfo.label}
+          startDate={selectedFyInfo.startDate}
+          endDate={selectedFyInfo.endDate}
+        />
       )}
 
       {/* ANALYTICS CHARTS WITH PAST FY DASHED LINE COMPARISON */}

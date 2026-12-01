@@ -702,8 +702,8 @@ export const SettingsScreen: React.FC = () => {
                       Show Leaderboard to Signed-In Members
                     </span>
                     <span className="text-[11px] text-slate-400">
-                      When turned off, the Leaderboard menu item and standings view are hidden from
-                      member accounts (staff still keep access).
+                      When turned off, the Leaderboard section is hidden from signed-in
+                      members&apos; dashboard (staff still keep access).
                     </span>
                   </div>
                   <input

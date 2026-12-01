@@ -61,17 +61,13 @@ const MainAppContent: React.FC<{
     activeRequest,
     isPlatformAdmin,
     activeRole,
-    leaderboardPreferences,
   } = useAuth();
   const [currentScreen, setCurrentScreen] = useState<ScreenId>('dashboard');
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const [isEditingProfile, setIsEditingProfile] = useState(false);
 
-  const canViewLeaderboard = !(
-    activeRole === 'member' &&
-    !isPlatformAdmin &&
-    !leaderboardPreferences.show_to_members
-  );
+  const canViewLeaderboard =
+    isPlatformAdmin || activeRole === 'accountant' || activeRole === 'collector';
 
   const canAccessChurchSettings = isPlatformAdmin;
 
