@@ -7,19 +7,26 @@ import {
   buildFullReceiptNumber,
   sanitizeReceiptDigitsInput,
   formatReceiptDisplay,
-  formatSmsMessage,
   formatINR,
+  sortReceivingAccountsCashFirst,
+  pickDefaultCashReceivingAccountId,
 } from '../../lib/domain-logic';
 import { checkReceiptAvailability } from '../../lib/receipt-availability';
-import { dispatchDonationSms, retrySmsJob, SmsDispatchResponse } from '../../lib/sms-gateway';
+import {
+  dispatchDonationSms,
+  retrySmsJob,
+  getChurchTransactionSmsPreferences,
+  TRANSACTION_SMS_PREFS_EVENT,
+  SmsDispatchResponse,
+} from '../../lib/sms-gateway';
 import { MemberSearchCombobox } from '../common/MemberSearchCombobox';
+import { CategorySearchCombobox } from '../common/CategorySearchCombobox';
 import {
   Receipt,
   Calendar,
   IndianRupee,
   AlertCircle,
   CheckCircle2,
-  Copy,
   RotateCcw,
   AlertTriangle,
   Loader2,
@@ -88,11 +95,11 @@ export const RecordDonationScreen: React.FC<RecordDonationScreenProps> = ({ onDo
   const [smsStatus, setSmsStatus] = useState<
     | { state: 'idle' }
     | { state: 'sending' }
+    | { state: 'disabled' }
     | { state: 'done'; result: SmsDispatchResponse }
   >({ state: 'idle' });
   const [isRetryingSms, setIsRetryingSms] = useState(false);
-
-  const [copiedText, setCopiedText] = useState<string | null>(null);
+  const [transactionSmsEnabled, setTransactionSmsEnabled] = useState(true);
 
   const generateIdempotencyKey = () =>
     typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
@@ -131,6 +138,39 @@ export const RecordDonationScreen: React.FC<RecordDonationScreenProps> = ({ onDo
     return () => clearTimeout(timer);
   }, [activeChurch?.id, activeChurch?.code, donationDate, receiptBuild.valid, receiptBuild.numericValue]);
 
+  // Load & subscribe to Transaction SMS preference for active church
+  useEffect(() => {
+    if (!activeChurch?.id) {
+      setTransactionSmsEnabled(true);
+      return;
+    }
+
+    let cancelled = false;
+    void getChurchTransactionSmsPreferences(activeChurch.id).then((prefs) => {
+      if (!cancelled) {
+        setTransactionSmsEnabled(prefs.transaction_sms_enabled);
+      }
+    });
+
+    const handlePrefsChange = (ev: Event) => {
+      const detail = (
+        ev as CustomEvent<{ churchId?: string; preferences?: { transaction_sms_enabled?: boolean } }>
+      ).detail;
+      if (
+        detail?.churchId === activeChurch.id &&
+        typeof detail.preferences?.transaction_sms_enabled === 'boolean'
+      ) {
+        setTransactionSmsEnabled(detail.preferences.transaction_sms_enabled);
+      }
+    };
+
+    window.addEventListener(TRANSACTION_SMS_PREFS_EVENT, handlePrefsChange);
+    return () => {
+      cancelled = true;
+      window.removeEventListener(TRANSACTION_SMS_PREFS_EVENT, handlePrefsChange);
+    };
+  }, [activeChurch?.id]);
+
   // Fetch church master data
   useEffect(() => {
     setSelectedMember(null);
@@ -152,7 +192,7 @@ export const RecordDonationScreen: React.FC<RecordDonationScreenProps> = ({ onDo
           if (catData.length > 0) setCategoryId(catData[0].id);
         }
 
-        // Active Receiving Accounts
+        // Active Receiving Accounts (Cash priority prefill & ordering)
         const { data: accData } = await supabase
           .from('receiving_accounts')
           .select('*')
@@ -160,8 +200,11 @@ export const RecordDonationScreen: React.FC<RecordDonationScreenProps> = ({ onDo
           .eq('is_active', true)
           .order('account_name');
         if (accData) {
-          setAccounts(accData as ReceivingAccount[]);
-          if (accData.length > 0) setReceivingAccountId(accData[0].id);
+          const sortedAccounts = sortReceivingAccountsCashFirst(
+            accData as ReceivingAccount[]
+          );
+          setAccounts(sortedAccounts);
+          setReceivingAccountId(pickDefaultCashReceivingAccountId(sortedAccounts));
         }
       } catch (err: unknown) {
         console.error('Error loading donation lookups:', err);
@@ -172,12 +215,6 @@ export const RecordDonationScreen: React.FC<RecordDonationScreenProps> = ({ onDo
 
     fetchLookups();
   }, [activeChurch]);
-
-  const handleCopy = (text: string, label: string) => {
-    navigator.clipboard.writeText(text);
-    setCopiedText(label);
-    setTimeout(() => setCopiedText(null), 2000);
-  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -256,13 +293,25 @@ export const RecordDonationScreen: React.FC<RecordDonationScreenProps> = ({ onDo
         onDonationSaved(data.id);
       }
 
-      if (savedInfo.memberPhone && data?.id) {
+      // Check latest Church Settings preference before dispatching transaction SMS
+      const txSmsPrefs = await getChurchTransactionSmsPreferences(activeChurch.id).catch(() => ({
+        transaction_sms_enabled: transactionSmsEnabled,
+      }));
+      setTransactionSmsEnabled(txSmsPrefs.transaction_sms_enabled);
+
+      if (!txSmsPrefs.transaction_sms_enabled) {
+        setSmsStatus({ state: 'disabled' });
+      } else if (savedInfo.memberPhone && data?.id) {
         setSmsStatus({ state: 'sending' });
         void dispatchDonationSms({
           churchId: activeChurch.id,
           donationId: data.id,
         }).then((dispatchRes) => {
-          setSmsStatus({ state: 'done', result: dispatchRes });
+          if (dispatchRes.status === 'disabled') {
+            setSmsStatus({ state: 'disabled' });
+          } else {
+            setSmsStatus({ state: 'done', result: dispatchRes });
+          }
         });
       } else {
         setSmsStatus({ state: 'idle' });
@@ -315,6 +364,7 @@ export const RecordDonationScreen: React.FC<RecordDonationScreenProps> = ({ onDo
     setReceiptLookup({ state: 'idle', existingCount: 0, existingTotal: 0 });
     setSubmissionIdempotencyKey(generateIdempotencyKey());
     setAmount('500');
+    setReceivingAccountId(pickDefaultCashReceivingAccountId(accounts));
     setPaymentReference('');
     setNotes('');
     setErrorMessage(null);
@@ -322,15 +372,6 @@ export const RecordDonationScreen: React.FC<RecordDonationScreenProps> = ({ onDo
 
   // SUCCESS POST-SAVE VIEW
   if (savedDonation) {
-    const formattedMsg = formatSmsMessage({
-      memberName: savedDonation.memberName,
-      churchName: activeChurch?.name || 'Church',
-      amount: savedDonation.amount,
-      category: savedDonation.categoryName,
-      donationDate: savedDonation.donationDate,
-      receiptNumber: savedDonation.receiptNumber,
-    });
-
     return (
       <div className="max-w-xl mx-auto space-y-6 animate-in fade-in">
         <div className="bg-slate-900 border border-slate-800 rounded-3xl p-6 sm:p-8 shadow-2xl text-center space-y-5">
@@ -379,17 +420,22 @@ export const RecordDonationScreen: React.FC<RecordDonationScreenProps> = ({ onDo
             </div>
           </div>
 
-          {/* Plan B: Automatic Android SMS Gateway Delivery */}
+          {/* Automatic Android SMS Gateway Delivery */}
           <div className="bg-gradient-to-br from-sky-950/40 via-slate-950 to-slate-950 border border-sky-500/30 rounded-2xl p-4 text-left space-y-3">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2 text-sky-400 text-xs font-semibold">
-                <Server className="w-4 h-4 shrink-0" />
-                <span>Android SMS Gateway Delivery</span>
-              </div>
-              <span className="text-[11px] font-mono text-slate-400">Plan B</span>
+            <div className="flex items-center gap-2 text-sky-400 text-xs font-semibold">
+              <Server className="w-4 h-4 shrink-0" />
+              <span>Automatic Receipt SMS Delivery</span>
             </div>
 
-            {!savedDonation.memberPhone ? (
+            {smsStatus.state === 'disabled' ? (
+              <div className="text-xs text-slate-300 bg-slate-900 border border-slate-800 p-2.5 rounded-xl flex items-center gap-2">
+                <AlertCircle className="w-4 h-4 shrink-0 text-slate-400" />
+                <span>
+                  Transaction SMS on donation save is currently turned off in Church Administration
+                  Settings.
+                </span>
+              </div>
+            ) : !savedDonation.memberPhone ? (
               <div className="text-xs text-amber-300 bg-amber-500/10 border border-amber-500/20 p-2.5 rounded-xl flex items-center gap-2">
                 <AlertTriangle className="w-4 h-4 shrink-0" />
                 <span>No mobile number saved for this member — automatic SMS was skipped.</span>
@@ -432,21 +478,6 @@ export const RecordDonationScreen: React.FC<RecordDonationScreenProps> = ({ onDo
                 </button>
               </div>
             ) : null}
-
-            <div className="bg-slate-900 p-3 rounded-xl border border-slate-800 text-xs text-slate-300 font-mono leading-relaxed">
-              &ldquo;{formattedMsg}&rdquo;
-            </div>
-
-            <div className="flex items-center gap-2 pt-1">
-              <button
-                type="button"
-                onClick={() => handleCopy(formattedMsg, 'msg')}
-                className="flex-1 bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs py-2 px-3 rounded-lg border border-slate-700 flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
-              >
-                <Copy className="w-3.5 h-3.5" />
-                <span>{copiedText === 'msg' ? 'Copied Message!' : 'Copy Message'}</span>
-              </button>
-            </div>
           </div>
 
           {/* Actions to Record Another */}
@@ -648,19 +679,19 @@ export const RecordDonationScreen: React.FC<RecordDonationScreenProps> = ({ onDo
             <label htmlFor="donation-category" className="block text-xs font-semibold text-white mb-1.5">
               Donation Category <span className="text-red-400">*</span>
             </label>
-            <select
-              id="donation-category"
-              value={categoryId}
-              onChange={(e) => setCategoryId(e.target.value)}
-              required
-              className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3.5 py-2 text-sm text-white focus:outline-none focus:border-sky-500"
-            >
-              {categories.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.name}
-                </option>
-              ))}
-            </select>
+            <CategorySearchCombobox
+              inputId="donation-category"
+              categories={categories}
+              selectedCategoryId={categoryId}
+              onSelectCategory={(nextCategoryId) => {
+                setCategoryId(nextCategoryId);
+                if (errorMessage === 'Please select a donation category.') {
+                  setErrorMessage(null);
+                }
+              }}
+              isLoading={isLoadingLookups}
+              disabled={isSubmitting}
+            />
           </div>
 
           <div>

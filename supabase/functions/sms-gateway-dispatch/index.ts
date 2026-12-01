@@ -327,6 +327,22 @@ Deno.serve(async (req) => {
         return jsonResponse(req, { error: 'Insufficient permissions to dispatch donation SMS.' }, 403);
       }
 
+      const { data: txSmsSetting } = await serviceClient
+        .from('church_settings')
+        .select('setting_value')
+        .eq('church_id', churchId)
+        .eq('setting_key', 'transaction_sms_preferences')
+        .maybeSingle();
+
+      const txSmsVal = txSmsSetting?.setting_value as Record<string, unknown> | null;
+      if (txSmsVal && txSmsVal.transaction_sms_enabled === false) {
+        return jsonResponse(req, {
+          ok: false,
+          status: 'disabled',
+          message: 'Transaction SMS on donation save is disabled in Church Administration Settings.',
+        });
+      }
+
       const { data: donation, error: donError } = await serviceClient
         .from('donations')
         .select(`

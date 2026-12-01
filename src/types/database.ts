@@ -367,6 +367,10 @@ export interface LeaderboardPreferences {
   show_in_share_links: boolean;
 }
 
+export interface TransactionSmsPreferences {
+  transaction_sms_enabled: boolean;
+}
+
 export interface MemberPortalPayload {
   success: boolean;
   error_code?: 'invalid' | 'revoked' | 'already_used';

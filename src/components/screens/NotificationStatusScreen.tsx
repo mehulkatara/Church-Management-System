@@ -120,7 +120,7 @@ export const NotificationStatusScreen: React.FC = () => {
             <span>SMS Confirmations (Android SMS Gateway)</span>
           </h1>
           <p className="text-xs text-slate-400">
-            Church: <strong className="text-slate-200">{activeChurch?.name}</strong> &middot; Plan B
+            Church: <strong className="text-slate-200">{activeChurch?.name}</strong> &middot;
             Automatic Gateway Delivery
           </p>
         </div>
@@ -135,7 +135,7 @@ export const NotificationStatusScreen: React.FC = () => {
         </button>
       </div>
 
-      {/* Plan B Gateway Status Card */}
+      {/* Android SMS Gateway Status Card */}
       <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-4">
         <div className="flex items-start gap-3">
           <div className="w-10 h-10 rounded-xl bg-sky-500/10 border border-sky-500/30 flex items-center justify-center text-sky-400 shrink-0">

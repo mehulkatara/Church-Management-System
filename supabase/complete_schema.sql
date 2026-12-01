@@ -5211,6 +5211,112 @@ $$;
 REVOKE ALL ON FUNCTION public.get_church_leaderboard(UUID, DATE, DATE) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.get_church_leaderboard(UUID, DATE, DATE) TO authenticated;
 
+CREATE OR REPLACE FUNCTION public.get_church_transaction_sms_enabled(
+    p_church_id UUID
+)
+RETURNS BOOLEAN
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = public
+AS $$
+    SELECT COALESCE(
+        (
+            SELECT CASE
+                WHEN jsonb_typeof(cs.setting_value -> 'transaction_sms_enabled') = 'boolean'
+                    THEN (cs.setting_value ->> 'transaction_sms_enabled')::BOOLEAN
+                ELSE true
+            END
+            FROM public.church_settings cs
+            WHERE cs.church_id = p_church_id
+              AND cs.setting_key = 'transaction_sms_preferences'
+            LIMIT 1
+        ),
+        true
+    );
+$$;
+
+REVOKE ALL ON FUNCTION public.get_church_transaction_sms_enabled(UUID) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.get_church_transaction_sms_enabled(UUID) TO authenticated;
+
+CREATE OR REPLACE FUNCTION public.upsert_church_transaction_sms_setting(
+    p_church_id UUID,
+    p_enabled BOOLEAN DEFAULT true
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+    v_actor_id UUID := auth.uid();
+    v_prev_enabled BOOLEAN;
+    v_new_enabled BOOLEAN := COALESCE(p_enabled, true);
+    v_new_value JSONB;
+    v_now TIMESTAMPTZ := timezone('utc'::text, now());
+BEGIN
+    IF v_actor_id IS NULL THEN
+        RAISE EXCEPTION 'Authentication required.';
+    END IF;
+
+    IF NOT public.is_platform_admin(v_actor_id) THEN
+        RAISE EXCEPTION 'Only Platform Admins can update transaction SMS settings.';
+    END IF;
+
+    IF NOT EXISTS (SELECT 1 FROM public.churches WHERE id = p_church_id) THEN
+        RAISE EXCEPTION 'Church not found.';
+    END IF;
+
+    v_prev_enabled := public.get_church_transaction_sms_enabled(p_church_id);
+    v_new_value := jsonb_build_object('transaction_sms_enabled', v_new_enabled);
+
+    INSERT INTO public.church_settings (
+        church_id,
+        setting_key,
+        setting_value,
+        updated_at,
+        updated_by
+    ) VALUES (
+        p_church_id,
+        'transaction_sms_preferences',
+        v_new_value,
+        v_now,
+        v_actor_id
+    )
+    ON CONFLICT (church_id, setting_key) DO UPDATE SET
+        setting_value = EXCLUDED.setting_value,
+        updated_at = EXCLUDED.updated_at,
+        updated_by = EXCLUDED.updated_by;
+
+    INSERT INTO public.audit_logs (
+        church_id,
+        actor_user_id,
+        action,
+        entity_type,
+        entity_id,
+        change_summary,
+        previous_state,
+        new_state,
+        reason
+    ) VALUES (
+        p_church_id,
+        v_actor_id,
+        'church.transaction_sms_setting_updated',
+        'church_setting',
+        p_church_id::text || ':transaction_sms_preferences',
+        'Updated Record New Donation transaction SMS setting (enabled=' || v_new_enabled || ')',
+        jsonb_build_object('transaction_sms_enabled', v_prev_enabled),
+        v_new_value,
+        'Church transaction SMS setting updated'
+    );
+
+    RETURN v_new_value;
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.upsert_church_transaction_sms_setting(UUID, BOOLEAN) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.upsert_church_transaction_sms_setting(UUID, BOOLEAN) TO authenticated;
+
 -- ==============================================================================
 -- SECTION 7: BACKFILL PROFILES FOR EXISTING AUTH USERS (IF ANY REMAIN)
 -- ==============================================================================

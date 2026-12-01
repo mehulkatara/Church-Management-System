@@ -3233,3 +3233,82 @@ export function maskLeaderboardDonorName(fullName: string | null | undefined): s
     })
     .join(' ');
 }
+
+export interface TransactionSmsPreferences {
+  transaction_sms_enabled: boolean;
+}
+
+export const DEFAULT_TRANSACTION_SMS_PREFERENCES: TransactionSmsPreferences = {
+  transaction_sms_enabled: true,
+};
+
+/**
+ * Normalizes per-church transaction SMS preferences stored in church_settings.
+ * Defaults to true when unconfigured so existing churches preserve behavior.
+ */
+export function normalizeTransactionSmsPreferences(raw: unknown): TransactionSmsPreferences {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return { ...DEFAULT_TRANSACTION_SMS_PREFERENCES };
+  }
+  const obj = raw as Record<string, unknown>;
+  return {
+    transaction_sms_enabled:
+      typeof obj.transaction_sms_enabled === 'boolean'
+        ? obj.transaction_sms_enabled
+        : DEFAULT_TRANSACTION_SMS_PREFERENCES.transaction_sms_enabled,
+  };
+}
+
+/**
+ * Sorts active receiving accounts so Cash accounts appear first (alphabetically within type).
+ */
+export function sortReceivingAccountsCashFirst<
+  T extends { account_type: string; account_name: string }
+>(accounts: readonly T[]): T[] {
+  return [...accounts].sort((a, b) => {
+    const aIsCash = (a.account_type || '').trim().toLowerCase() === 'cash';
+    const bIsCash = (b.account_type || '').trim().toLowerCase() === 'cash';
+    if (aIsCash !== bIsCash) {
+      return aIsCash ? -1 : 1;
+    }
+    return (a.account_name || '').localeCompare(b.account_name || '', undefined, {
+      sensitivity: 'base',
+    });
+  });
+}
+
+/**
+ * Picks the default Receiving Account ID giving priority to account_type = 'cash'.
+ */
+export function pickDefaultCashReceivingAccountId<
+  T extends { id: string; account_type: string; account_name: string }
+>(accounts: readonly T[]): string {
+  const sorted = sortReceivingAccountsCashFirst(accounts);
+  return sorted.length > 0 ? sorted[0].id : '';
+}
+
+/**
+ * Filters donation categories by name or description, prioritizing prefix matches on name.
+ */
+export function filterDonationCategories<
+  T extends { name: string; description?: string | null }
+>(categories: readonly T[], query: string): T[] {
+  const clean = (query || '').trim().toLowerCase();
+  if (!clean) return [...categories];
+
+  const prefixMatches: T[] = [];
+  const otherMatches: T[] = [];
+
+  for (const cat of categories) {
+    const nameLower = (cat.name || '').toLowerCase();
+    const descLower = (cat.description || '').toLowerCase();
+    if (nameLower.startsWith(clean)) {
+      prefixMatches.push(cat);
+    } else if (nameLower.includes(clean) || descLower.includes(clean)) {
+      otherMatches.push(cat);
+    }
+  }
+
+  return [...prefixMatches, ...otherMatches];
+}
+

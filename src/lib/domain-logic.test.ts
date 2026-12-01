@@ -1703,3 +1703,78 @@ test('filterStaffCandidates matches by name, email, phone digits, and member num
     ['u-2']
   );
 });
+
+import {
+  DEFAULT_TRANSACTION_SMS_PREFERENCES,
+  normalizeTransactionSmsPreferences,
+  sortReceivingAccountsCashFirst,
+  pickDefaultCashReceivingAccountId,
+  filterDonationCategories,
+} from './domain-logic';
+
+test('normalizeTransactionSmsPreferences defaults to enabled and parses booleans safely', () => {
+  assert.deepEqual(
+    normalizeTransactionSmsPreferences(null),
+    DEFAULT_TRANSACTION_SMS_PREFERENCES
+  );
+  assert.deepEqual(
+    normalizeTransactionSmsPreferences(undefined),
+    DEFAULT_TRANSACTION_SMS_PREFERENCES
+  );
+  assert.deepEqual(
+    normalizeTransactionSmsPreferences({ transaction_sms_enabled: false }),
+    { transaction_sms_enabled: false }
+  );
+  assert.deepEqual(
+    normalizeTransactionSmsPreferences({ transaction_sms_enabled: 'false' }),
+    DEFAULT_TRANSACTION_SMS_PREFERENCES
+  );
+});
+
+test('sortReceivingAccountsCashFirst and pickDefaultCashReceivingAccountId prioritize cash accounts', () => {
+  const accounts = [
+    { id: 'acc-bank-1', account_name: 'Axis Bank Savings', account_type: 'bank' },
+    { id: 'acc-cash-2', account_name: 'Sunday Cash Box', account_type: 'cash' },
+    { id: 'acc-bank-2', account_name: 'HDFC General Fund', account_type: 'bank' },
+    { id: 'acc-cash-1', account_name: 'Main Petty Cash', account_type: 'cash' },
+  ];
+
+  const sorted = sortReceivingAccountsCashFirst(accounts);
+  assert.deepEqual(
+    sorted.map((a) => a.id),
+    ['acc-cash-1', 'acc-cash-2', 'acc-bank-1', 'acc-bank-2']
+  );
+  assert.equal(pickDefaultCashReceivingAccountId(accounts), 'acc-cash-1');
+
+  // Falls back cleanly when no cash account exists
+  const bankOnly = [
+    { id: 'b2', account_name: 'SBI Trust', account_type: 'bank' },
+    { id: 'b1', account_name: 'Axis Trust', account_type: 'bank' },
+  ];
+  assert.equal(pickDefaultCashReceivingAccountId(bankOnly), 'b1');
+  assert.equal(pickDefaultCashReceivingAccountId([]), '');
+});
+
+test('filterDonationCategories matches name and description with prefix priority', () => {
+  const categories = [
+    { id: 'c1', name: 'General Offering', description: 'Weekly Sunday service' },
+    { id: 'c2', name: 'Tithe', description: 'Monthly tenth contribution' },
+    { id: 'c3', name: 'Thanksgiving Offering', description: 'Special thanksgiving gift' },
+    { id: 'c4', name: 'Building Fund', description: 'Sanctuary tithe & construction' },
+  ];
+
+  assert.equal(filterDonationCategories(categories, '').length, 4);
+  assert.deepEqual(
+    filterDonationCategories(categories, 'tithe').map((c) => c.id),
+    ['c2', 'c4']
+  );
+  assert.deepEqual(
+    filterDonationCategories(categories, 'thanks').map((c) => c.id),
+    ['c3']
+  );
+  assert.deepEqual(
+    filterDonationCategories(categories, 'sunday').map((c) => c.id),
+    ['c1']
+  );
+});
+
