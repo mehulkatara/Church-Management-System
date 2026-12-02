@@ -20,10 +20,13 @@ import {
   matchesReceiptSearch,
   GENDER_LABELS,
   getFinancialYear,
+  buildFinancialYearInfo,
   buildDynamicFinancialYearOptions,
   resolveDefaultFinancialYear,
   buildMonthlyFyTrend,
+  buildMonthlyDonationComparison,
   buildCategoryBreakdown,
+  computeYearOverYearDelta,
   type DashboardDonationInput,
 } from '../../lib/domain-logic';
 import { redeemMemberShareLink } from '../../lib/member-share-links';
@@ -31,6 +34,13 @@ import { DashboardAnalytics } from '../dashboard/DashboardAnalytics';
 
 interface MemberPortalScreenProps {
   onNavigatePath: (path: string) => void;
+}
+
+function formatYoYPercent(pct: number | null): string | null {
+  if (pct === null || !Number.isFinite(pct)) return null;
+  if (pct > 0) return `+${pct.toFixed(1)}%`;
+  if (pct < 0) return `-${Math.abs(pct).toFixed(1)}%`;
+  return '0.0%';
 }
 
 export const MemberPortalScreen: React.FC<MemberPortalScreenProps> = ({
@@ -150,29 +160,71 @@ export const MemberPortalScreen: React.FC<MemberPortalScreenProps> = ({
     );
   }, [payload, selectedFy]);
 
-  const selectedFyLabel = useMemo(() => {
-    const match = fyOptions.find((fy) => fy.fyCode === selectedFy);
-    return match ? match.label : `FY ${selectedFy}`;
-  }, [fyOptions, selectedFy]);
-
   const selectedFyStartYear = useMemo(() => {
     const m = /^(\d{4})/.exec(selectedFy);
     return m ? parseInt(m[1], 10) : getFinancialYear(new Date()).startYear;
   }, [selectedFy]);
 
+  const selectedFyInfo = useMemo(() => {
+    const match = fyOptions.find((fy) => fy.fyCode === selectedFy);
+    return match || buildFinancialYearInfo(selectedFyStartYear);
+  }, [fyOptions, selectedFy, selectedFyStartYear]);
+
+  const previousFyInfo = useMemo(
+    () => buildFinancialYearInfo(selectedFyInfo.startYear - 1),
+    [selectedFyInfo.startYear]
+  );
+
+  const selectedFyLabel = selectedFyInfo.label;
+
   const selectedFyChartDonations = useMemo<DashboardDonationInput[]>(() => {
     return allDonations
-      .filter((d) => getFinancialYear(d.donation_date).fyCode === selectedFy)
+      .filter((d) => getFinancialYear(d.donation_date).fyCode === selectedFyInfo.fyCode)
       .map((d) => ({
         donation_date: d.donation_date,
         amount: d.amount,
         category_name: d.category_name,
       }));
-  }, [allDonations, selectedFy]);
+  }, [allDonations, selectedFyInfo.fyCode]);
+
+  const prevFyChartDonations = useMemo<DashboardDonationInput[]>(() => {
+    return allDonations
+      .filter((d) => getFinancialYear(d.donation_date).fyCode === previousFyInfo.fyCode)
+      .map((d) => ({
+        donation_date: d.donation_date,
+        amount: d.amount,
+        category_name: d.category_name,
+      }));
+  }, [allDonations, previousFyInfo.fyCode]);
+
+  const selectedFyTotal = useMemo(
+    () => selectedFyChartDonations.reduce((sum, item) => sum + Number(item.amount || 0), 0),
+    [selectedFyChartDonations]
+  );
+
+  const previousFyTotal = useMemo(
+    () => prevFyChartDonations.reduce((sum, item) => sum + Number(item.amount || 0), 0),
+    [prevFyChartDonations]
+  );
+
+  const memberGivingYoY = useMemo(
+    () => computeYearOverYearDelta(selectedFyTotal, previousFyTotal),
+    [selectedFyTotal, previousFyTotal]
+  );
 
   const monthlyTrend = useMemo(
-    () => buildMonthlyFyTrend(selectedFyChartDonations, selectedFyStartYear),
-    [selectedFyChartDonations, selectedFyStartYear]
+    () => buildMonthlyFyTrend(selectedFyChartDonations, selectedFyInfo.startYear),
+    [selectedFyChartDonations, selectedFyInfo.startYear]
+  );
+
+  const donationComparison = useMemo(
+    () =>
+      buildMonthlyDonationComparison(
+        selectedFyChartDonations,
+        prevFyChartDonations,
+        selectedFyInfo.startYear
+      ),
+    [selectedFyChartDonations, prevFyChartDonations, selectedFyInfo.startYear]
   );
 
   const categoryBreakdown = useMemo(
@@ -204,7 +256,9 @@ export const MemberPortalScreen: React.FC<MemberPortalScreenProps> = ({
         </header>
         <main className="max-w-5xl mx-auto px-4 sm:px-6 py-8 space-y-6">
           <div className="h-12 bg-slate-900 border border-slate-800 rounded-xl animate-pulse" />
-          <div className="h-56 bg-slate-900 border border-slate-800 rounded-2xl animate-pulse" />
+          <div className="h-20 bg-slate-900 border border-slate-800 rounded-2xl animate-pulse" />
+          <div className="h-32 bg-slate-900 border border-slate-800 rounded-2xl animate-pulse" />
+          <div className="h-72 bg-slate-900 border border-slate-800 rounded-2xl animate-pulse" />
           <div className="h-64 bg-slate-900 border border-slate-800 rounded-2xl animate-pulse" />
           <div className="h-64 bg-slate-900 border border-slate-800 rounded-2xl animate-pulse" />
         </main>
@@ -493,17 +547,50 @@ export const MemberPortalScreen: React.FC<MemberPortalScreenProps> = ({
           )}
         </section>
 
-        {/* Section 2: Personal Financial Year Giving Analytics */}
+        {/* Section 2: My FY Contributions (Full-Width Year-over-Year Summary Card) */}
+        <section aria-label="Financial Year Contributions Summary" className="grid grid-cols-1 gap-4">
+          <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-2">
+            <span className="text-xs text-slate-400 font-medium block">
+              My FY Contributions ({selectedFyInfo.fyCode})
+            </span>
+            <div className="text-2xl font-bold font-mono tabular-nums text-emerald-400">
+              {formatINR(selectedFyTotal)}
+            </div>
+            <span className="text-[11px] text-slate-500 font-mono tabular-nums block">
+              {selectedFyChartDonations.length} receipt
+              {selectedFyChartDonations.length === 1 ? '' : 's'} in {selectedFyInfo.label}
+            </span>
+            <span className="text-[11px] text-slate-400 font-mono tabular-nums block">
+              vs {previousFyInfo.fyCode}: {formatINR(previousFyTotal)}
+              {formatYoYPercent(memberGivingYoY.percentageChange) && (
+                <span
+                  className={`ml-1 font-semibold ${
+                    (memberGivingYoY.percentageChange || 0) >= 0
+                      ? 'text-emerald-400'
+                      : 'text-rose-400'
+                  }`}
+                >
+                  ({formatYoYPercent(memberGivingYoY.percentageChange)})
+                </span>
+              )}
+            </span>
+          </div>
+        </section>
+
+        {/* Section 3: Personal Financial Year Giving Analytics */}
         <DashboardAnalytics
           key={selectedFy}
           fyLabel={selectedFyLabel}
+          previousFyLabel={previousFyInfo.label}
           isMember={true}
           isLoading={false}
           monthlyTrend={monthlyTrend}
           categoryBreakdown={categoryBreakdown}
+          donationComparison={donationComparison}
+          previousTotalCollections={previousFyTotal}
         />
 
-        {/* Section 3: Own Donation History */}
+        {/* Section 4: Own Donation History */}
         <section
           aria-labelledby="portal-donations-heading"
           className="bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden"
@@ -655,7 +742,7 @@ export const MemberPortalScreen: React.FC<MemberPortalScreenProps> = ({
           </div>
         </section>
 
-        {/* Section 3: Church Leaderboard (only rendered when enabled for single-use links) */}
+        {/* Section 5: Church Leaderboard (only rendered when enabled for single-use links) */}
         {isLeaderboardEnabled && (
           <section
             aria-labelledby="portal-leaderboard-heading"
