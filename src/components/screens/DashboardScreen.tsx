@@ -33,7 +33,6 @@ import { DashboardAnalytics } from '../dashboard/DashboardAnalytics';
 import { MemberDashboardLeaderboard } from '../dashboard/MemberDashboardLeaderboard';
 import {
   PlusCircle,
-  FileSpreadsheet,
   ArrowRight,
   Wallet,
   Calendar,
@@ -765,7 +764,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({ onNavigate }) 
 
       {/* MEMBER METRICS */}
       {isMember && (
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        <div className="grid grid-cols-1 gap-4">
           <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-2">
             <span className="text-xs text-slate-400 font-medium block">
               My FY Contributions ({selectedFyInfo.fyCode})
@@ -792,31 +791,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({ onNavigate }) 
               )}
             </span>
           </div>
-
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-2 flex flex-col justify-between">
-            <span className="text-xs text-slate-400 font-medium block">
-              Financial Statement
-            </span>
-            <button
-              type="button"
-              onClick={() => onNavigate('reports')}
-              className="mt-1 w-full bg-slate-800 hover:bg-slate-700 text-white font-semibold text-xs py-2.5 px-4 rounded-xl border border-slate-700 transition-colors flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
-            >
-              <FileSpreadsheet className="w-3.5 h-3.5 text-sky-400" />
-              <span>Download PDF Statement</span>
-            </button>
-          </div>
         </div>
-      )}
-
-      {/* MEMBER EMBEDDED TOP 10 LEADERBOARD (Below summary cards, above analytics charts) */}
-      {isMember && activeChurch && (
-        <MemberDashboardLeaderboard
-          churchId={activeChurch.id}
-          fyLabel={selectedFyInfo.label}
-          startDate={selectedFyInfo.startDate}
-          endDate={selectedFyInfo.endDate}
-        />
       )}
 
       {/* ANALYTICS CHARTS WITH PAST FY DASHED LINE COMPARISON */}
@@ -978,6 +953,16 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({ onNavigate }) 
           </div>
         )}
       </div>
+
+      {/* MEMBER EMBEDDED TOP 10 LEADERBOARD (Bottom of dashboard, matching Member Portal view) */}
+      {isMember && activeChurch && (
+        <MemberDashboardLeaderboard
+          churchId={activeChurch.id}
+          fyLabel={selectedFyInfo.label}
+          startDate={selectedFyInfo.startDate}
+          endDate={selectedFyInfo.endDate}
+        />
+      )}
     </div>
   );
 };

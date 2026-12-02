@@ -42,35 +42,6 @@ const PREVIEW_SAMPLE_DONORS: DonorRankingInput[] = [
   },
 ];
 
-function getRankBadge(rank: number) {
-  if (rank === 1) {
-    return (
-      <span className="w-6 h-6 rounded-full bg-amber-500/20 text-amber-300 font-bold font-mono text-xs tabular-nums flex items-center justify-center border border-amber-500/40 shrink-0">
-        1
-      </span>
-    );
-  }
-  if (rank === 2) {
-    return (
-      <span className="w-6 h-6 rounded-full bg-slate-300/20 text-slate-200 font-bold font-mono text-xs tabular-nums flex items-center justify-center border border-slate-300/40 shrink-0">
-        2
-      </span>
-    );
-  }
-  if (rank === 3) {
-    return (
-      <span className="w-6 h-6 rounded-full bg-amber-700/20 text-amber-500 font-bold font-mono text-xs tabular-nums flex items-center justify-center border border-amber-700/40 shrink-0">
-        3
-      </span>
-    );
-  }
-  return (
-    <span className="w-6 h-6 rounded-full bg-slate-800 text-slate-400 font-mono tabular-nums text-xs flex items-center justify-center shrink-0">
-      {rank}
-    </span>
-  );
-}
-
 export const MemberDashboardLeaderboard: React.FC<MemberDashboardLeaderboardProps> = ({
   churchId,
   fyLabel,
@@ -172,6 +143,9 @@ export const MemberDashboardLeaderboard: React.FC<MemberDashboardLeaderboardProp
   }
 
   const top10 = rankings.slice(0, 10);
+  const myStanding = currentMemberId
+    ? rankings.find((entry) => entry.memberId === currentMemberId) || null
+    : null;
   const isPeerMasked = serverNamesMasked || leaderboardPreferences.mask_member_names;
 
   return (
@@ -179,92 +153,146 @@ export const MemberDashboardLeaderboard: React.FC<MemberDashboardLeaderboardProp
       aria-labelledby="member-dashboard-leaderboard-heading"
       className="bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden shadow-xl"
     >
-      {/* Header */}
-      <div className="px-5 py-3.5 border-b border-slate-800 bg-slate-950/60 flex flex-wrap items-center justify-between gap-2">
-        <div>
-          <h2
-            id="member-dashboard-leaderboard-heading"
-            className="text-xs font-semibold text-white tracking-tight flex items-center gap-2"
-          >
-            <Trophy className="w-4 h-4 text-amber-400 shrink-0" />
-            <span>Church Giving Leaderboard ({fyLabel})</span>
-          </h2>
-          <p className="text-[11px] text-slate-400 mt-0.5">
-            Top 10 contributors &middot; Competition ranking (1, 2, 2, 4) &middot; Active members only
-          </p>
-        </div>
-        <span className="text-[11px] text-slate-400 font-mono tabular-nums whitespace-nowrap">
-          {isLoading ? '—' : `${rankings.length} Active Donor${rankings.length === 1 ? '' : 's'}`}
-        </span>
-      </div>
-
-      {/* Privacy Notice when peer names are masked */}
-      {isPeerMasked && (
-        <div className="px-5 py-2 border-b border-slate-800/80 bg-slate-950/40 text-[11px] text-slate-400 flex items-center gap-2">
-          <Lock className="w-3.5 h-3.5 text-sky-400 shrink-0" />
-          <span>
-            Other congregation member names are partially masked (e.g.{' '}
-            <span className="font-mono text-slate-200">R*** K***</span>) for privacy.
+      {/* Header + Personal Standing Strip (Matches Member Portal View) */}
+      <div className="p-6 border-b border-slate-800 space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div>
+            <h2
+              id="member-dashboard-leaderboard-heading"
+              className="text-lg font-bold text-white tracking-tight flex items-center gap-2"
+            >
+              <Trophy className="w-4 h-4 text-amber-400 shrink-0" />
+              <span>Church Leaderboard</span>
+            </h2>
+            <p className="text-xs text-slate-400 mt-0.5">
+              {fyLabel} standings &middot; Active members only
+              {isPeerMasked && ' · Peer names partially masked'}
+            </p>
+          </div>
+          <span className="text-[11px] text-slate-400 font-mono tabular-nums whitespace-nowrap">
+            {isLoading
+              ? '—'
+              : `${rankings.length} Active Donor${rankings.length === 1 ? '' : 's'}`}
           </span>
         </div>
-      )}
 
-      {/* Top 10 List */}
-      <div className="divide-y divide-slate-800/60 text-xs">
+        {/* Privacy Notice when peer names are masked */}
+        {isPeerMasked && (
+          <div className="bg-slate-950/70 border border-slate-800 rounded-xl px-3.5 py-2 text-[11px] text-slate-400 flex items-center gap-2">
+            <Lock className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+            <span>
+              Other congregation member names are partially masked (e.g.{' '}
+              <span className="font-mono text-slate-200">R*** K***</span>) for privacy.
+            </span>
+          </div>
+        )}
+
+        {/* Personal Standing Strip */}
+        <div className="bg-slate-950 border border-slate-800 rounded-xl px-4 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+          {isLoading ? (
+            <div className="text-slate-400">Calculating your standing in {fyLabel}...</div>
+          ) : loadError ? (
+            <div role="alert" className="text-rose-400">
+              {loadError}
+            </div>
+          ) : myStanding ? (
+            <>
+              <div className="space-y-0.5">
+                <div className="text-slate-400">Your Standing in {fyLabel}</div>
+                <div className="text-sm font-semibold text-white">
+                  {myStanding.memberName}
+                  {myStanding.memberNumber && (
+                    <>
+                      <span className="mx-1.5 text-slate-600">&middot;</span>
+                      <span className="font-mono text-sky-400">
+                        {myStanding.memberNumber}
+                      </span>
+                    </>
+                  )}
+                </div>
+              </div>
+              <div className="flex items-center gap-6">
+                <div>
+                  <div className="text-slate-400">Rank</div>
+                  <div className="text-base font-bold font-mono tabular-nums text-amber-400">
+                    #{myStanding.rank}
+                  </div>
+                </div>
+                <div className="text-right">
+                  <div className="text-slate-400">FY Total</div>
+                  <div className="text-base font-bold font-mono tabular-nums text-white">
+                    {formatINR(myStanding.totalAmount)}
+                  </div>
+                </div>
+              </div>
+            </>
+          ) : (
+            <div className="text-slate-400">
+              No ranked donations recorded under your membership for {fyLabel}.
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Top 10 Leaderboard Table (Matches Member Portal View) */}
+      <div className="overflow-x-auto">
         {isLoading ? (
-          <div className="py-8 text-center text-slate-500">Calculating rankings...</div>
+          <div className="p-10 text-center text-sm text-slate-400">
+            Calculating rankings...
+          </div>
         ) : loadError ? (
-          <div role="alert" className="py-8 px-5 text-center text-rose-400">
+          <div role="alert" className="p-10 text-center text-sm text-rose-400">
             {loadError}
           </div>
         ) : top10.length === 0 ? (
-          <div className="py-8 text-center text-slate-500">
-            No active member donations recorded for {fyLabel} yet.
+          <div className="p-10 text-center text-sm text-slate-400">
+            No leaderboard contributions recorded for {fyLabel}.
           </div>
         ) : (
-          top10.map((donor) => {
-            const isSelf = Boolean(currentMemberId && currentMemberId === donor.memberId);
-            return (
-              <div
-                key={donor.memberId}
-                className={`px-5 py-3 flex items-center justify-between gap-4 hover:bg-slate-800/40 transition-colors ${
-                  isSelf ? 'bg-sky-500/10' : ''
-                }`}
-              >
-                <div className="flex items-center gap-3 min-w-0">
-                  {getRankBadge(donor.rank)}
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <span className="font-semibold text-white truncate">
-                        {donor.memberName}
-                      </span>
+          <table className="w-full text-left text-xs border-collapse">
+            <thead>
+              <tr className="border-b border-slate-800 bg-slate-950/60 text-slate-400 font-medium">
+                <th className="py-3 px-4 w-20">Rank</th>
+                <th className="py-3 px-4">Member</th>
+                <th className="py-3 px-4">Member #</th>
+                <th className="py-3 px-4 text-right">FY Giving Total</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-800/60 text-slate-300">
+              {top10.map((entry, idx) => {
+                const isSelf = Boolean(currentMemberId && currentMemberId === entry.memberId);
+                return (
+                  <tr
+                    key={`${entry.memberId}-${entry.rank}-${idx}`}
+                    className={
+                      isSelf
+                        ? 'bg-sky-500/10 text-white'
+                        : 'hover:bg-slate-800/30 transition-colors'
+                    }
+                  >
+                    <td className="py-3.5 px-4 font-mono tabular-nums font-bold text-amber-400">
+                      #{entry.rank}
+                    </td>
+                    <td className="py-3.5 px-4">
+                      <span className="font-medium text-white">{entry.memberName}</span>
                       {isSelf && (
-                        <span className="text-sky-300 font-medium whitespace-nowrap">
-                          &middot; You
+                        <span className="text-sky-400 font-medium">
+                          <span className="mx-1.5 text-slate-600">&middot;</span>You
                         </span>
                       )}
-                    </div>
-                    <span className="text-[10px] text-slate-500 font-mono tabular-nums block">
-                      Rank #{donor.rank}
-                      {donor.memberNumber ? ` · ${donor.memberNumber}` : ''}
-                    </span>
-                  </div>
-                </div>
-
-                <div className="text-right shrink-0">
-                  <span className="font-mono tabular-nums font-bold text-emerald-400 text-sm">
-                    {formatINR(donor.totalAmount)}
-                  </span>
-                </div>
-              </div>
-            );
-          })
+                    </td>
+                    <td className="py-3.5 px-4 font-mono tabular-nums text-slate-400">
+                      {entry.memberNumber || '—'}
+                    </td>
+                    <td className="py-3.5 px-4 text-right font-mono tabular-nums font-semibold text-white">
+                      {formatINR(entry.totalAmount)}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
         )}
-      </div>
-
-      {/* Footer Note */}
-      <div className="px-5 py-2.5 bg-slate-950/60 border-t border-slate-800 text-[11px] text-slate-500">
-        Leaderboard ties depend on donation total only. Secondary ordering is stable.
       </div>
     </section>
   );
