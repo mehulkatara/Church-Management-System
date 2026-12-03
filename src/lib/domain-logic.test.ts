@@ -1778,3 +1778,40 @@ test('filterDonationCategories matches name and description with prefix priority
   );
 });
 
+import {
+  buildPayeeSuggestions,
+  filterPayeeSuggestions,
+} from './domain-logic';
+
+test('buildPayeeSuggestions deduplicates case-insensitively, collapses spaces, and sorts alphabetically', () => {
+  const suggestions = buildPayeeSuggestions([
+    '  TNEB   Electricity  ',
+    'tneb electricity',
+    'City Water Works',
+    null,
+    '   ',
+    'Alpha Stationery',
+  ]);
+
+  assert.deepEqual(suggestions, [
+    'Alpha Stationery',
+    'City Water Works',
+    'TNEB Electricity',
+  ]);
+});
+
+test('filterPayeeSuggestions prioritizes prefix matches and detects new payee entries accurately', () => {
+  const suggestions = ['Alpha Stationery', 'City Water Works', 'Metro Water Supply', 'TNEB Electricity'];
+
+  const waterFilter = filterPayeeSuggestions(suggestions, 'water');
+  assert.deepEqual(waterFilter.matches, ['City Water Works', 'Metro Water Supply']);
+  assert.equal(waterFilter.canAddNew, true);
+
+  const prefixFirst = filterPayeeSuggestions(['South TNEB', 'TNEB Electricity'], 'tneb');
+  assert.deepEqual(prefixFirst.matches, ['TNEB Electricity', 'South TNEB']);
+  assert.equal(prefixFirst.canAddNew, true);
+
+  const exactMatch = filterPayeeSuggestions(suggestions, '  tneb electricity  ');
+  assert.deepEqual(exactMatch.matches, ['TNEB Electricity']);
+  assert.equal(exactMatch.canAddNew, false);
+});

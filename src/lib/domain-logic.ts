@@ -3312,3 +3312,25 @@ export function filterDonationCategories<
   return [...prefixMatches, ...otherMatches];
 }
 
+/**
+ * Builds a deduplicated, alphabetically sorted list of unique Payee / Vendor names
+ * from church expense records (collapses internal whitespace and deduplicates case-insensitively).
+ */
+export function buildPayeeSuggestions(rawValues: Array<string | null | undefined>): string[] {
+  return buildVillageSuggestions(rawValues);
+}
+
+/**
+ * Filters church payee/vendor suggestions against user input, prioritizing prefix matches,
+ * and indicates whether the trimmed value represents a brand-new payee entry.
+ */
+export function filterPayeeSuggestions(
+  suggestions: string[],
+  query: string
+): {
+  matches: string[];
+  canAddNew: boolean;
+  trimmedQuery: string;
+} {
+  return filterVillageSuggestions(suggestions, query);
+}

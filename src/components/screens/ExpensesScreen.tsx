@@ -18,10 +18,13 @@ import {
   resolveActiveFinancialYearSelection,
   validateExpenseInput,
   computeExpenseCurrentMonthSummary,
+  buildPayeeSuggestions,
   EXPENSE_PAYMENT_METHODS,
   type DashboardExpenseInput,
 } from '../../lib/domain-logic';
 import { Modal, ReasonModal } from '../common/Modals';
+import { CategorySearchCombobox } from '../common/CategorySearchCombobox';
+import { PayeeSearchInput } from '../common/PayeeSearchInput';
 import {
   Wallet,
   Plus,
@@ -67,6 +70,7 @@ export const ExpensesScreen: React.FC<ExpensesScreenProps> = ({ onNavigate }) =>
   const [currentMonthExpenses, setCurrentMonthExpenses] = useState<DashboardExpenseInput[]>([]);
   const [expenseCategories, setExpenseCategories] = useState<ExpenseCategory[]>([]);
   const [accounts, setAccounts] = useState<ReceivingAccount[]>([]);
+  const [payeeSuggestions, setPayeeSuggestions] = useState<string[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
 
@@ -126,12 +130,41 @@ export const ExpensesScreen: React.FC<ExpensesScreenProps> = ({ onNavigate }) =>
     [fyOptions, selectedFy, activeCurrentFy]
   );
 
-  // Reset manual FY override when switching churches
+  // Reset manual FY override and church-wide suggestions when switching churches
   useEffect(() => {
     hasUserSelectedFyRef.current = false;
     setSelectedFy(getFinancialYear(new Date()).fyCode);
     setDiscoveredFyInputs([]);
+    setPayeeSuggestions([]);
   }, [activeChurch?.id]);
+
+  // Discover unique Payee / Vendor names across all church expense history
+  const fetchPayeeSuggestions = useCallback(async () => {
+    if (!supabase || !activeChurch || !canManageExpenses) {
+      setPayeeSuggestions([]);
+      return;
+    }
+
+    try {
+      const client = supabase;
+      const rows = await fetchAllPages<{ payee_name: string | null }>((from, to) =>
+        client
+          .from('expenses')
+          .select('payee_name')
+          .eq('church_id', activeChurch.id)
+          .is('deleted_at', null)
+          .order('id', { ascending: true })
+          .range(from, to)
+      );
+      setPayeeSuggestions(buildPayeeSuggestions(rows.map((r) => r.payee_name)));
+    } catch (err) {
+      console.error('Error loading church payee suggestions:', err);
+    }
+  }, [activeChurch, canManageExpenses]);
+
+  useEffect(() => {
+    void fetchPayeeSuggestions();
+  }, [fetchPayeeSuggestions]);
 
   // Discover exact distinct Financial Years present in church expense records
   const discoverExpenseFys = useCallback(async () => {
@@ -349,7 +382,7 @@ export const ExpensesScreen: React.FC<ExpensesScreenProps> = ({ onNavigate }) =>
     setActionError(null);
     setNewAmount('');
     setNewDate(getTodayKolkataISO());
-    setNewCategoryId(activeExpenseCategories[0]?.id || '');
+    setNewCategoryId('');
     setNewAccountId(activeAccounts[0]?.id || '');
     setNewPaymentMethod('Cash');
     setNewPayeeName('');
@@ -399,7 +432,7 @@ export const ExpensesScreen: React.FC<ExpensesScreenProps> = ({ onNavigate }) =>
       if (error) throw error;
 
       setIsRecordModalOpen(false);
-      await Promise.all([fetchExpensesData(), discoverExpenseFys()]);
+      await Promise.all([fetchExpensesData(), discoverExpenseFys(), fetchPayeeSuggestions()]);
     } catch (err: unknown) {
       setActionError(getErrorMessage(err, 'Failed to record expense.'));
     } finally {
@@ -468,7 +501,7 @@ export const ExpensesScreen: React.FC<ExpensesScreenProps> = ({ onNavigate }) =>
 
       setIsCorrectModalOpen(false);
       setSelectedExpense(null);
-      await Promise.all([fetchExpensesData(), discoverExpenseFys()]);
+      await Promise.all([fetchExpensesData(), discoverExpenseFys(), fetchPayeeSuggestions()]);
     } catch (err: unknown) {
       setActionError(getErrorMessage(err, 'Failed to update expense.'));
     } finally {
@@ -491,7 +524,7 @@ export const ExpensesScreen: React.FC<ExpensesScreenProps> = ({ onNavigate }) =>
 
       setIsCancelModalOpen(false);
       setSelectedExpense(null);
-      await Promise.all([fetchExpensesData(), discoverExpenseFys()]);
+      await Promise.all([fetchExpensesData(), discoverExpenseFys(), fetchPayeeSuggestions()]);
     } catch (err: unknown) {
       setActionError(getErrorMessage(err, 'Failed to cancel expense.'));
     } finally {
@@ -867,22 +900,24 @@ export const ExpensesScreen: React.FC<ExpensesScreenProps> = ({ onNavigate }) =>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
-                <label className="block text-slate-300 font-medium mb-1">
+                <label
+                  htmlFor="record-expense-category"
+                  className="block text-slate-300 font-medium mb-1"
+                >
                   Expense Category <span className="text-red-400">*</span>
                 </label>
-                <select
-                  value={newCategoryId}
-                  onChange={(e) => setNewCategoryId(e.target.value)}
-                  required
-                  className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-white focus:outline-none focus:border-amber-500"
-                >
-                  <option value="">Select expense category...</option>
-                  {activeExpenseCategories.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.name}
-                    </option>
-                  ))}
-                </select>
+                <CategorySearchCombobox
+                  inputId="record-expense-category"
+                  categories={activeExpenseCategories}
+                  selectedCategoryId={newCategoryId}
+                  onSelectCategory={setNewCategoryId}
+                  accent="amber"
+                  portalDropdown={true}
+                  compact={true}
+                  required={true}
+                  placeholder="Type to search expense category..."
+                  emptyListMessage="No active expense categories found for this church."
+                />
               </div>
 
               <div>
@@ -925,16 +960,19 @@ export const ExpensesScreen: React.FC<ExpensesScreenProps> = ({ onNavigate }) =>
               </div>
 
               <div>
-                <label className="block text-slate-300 font-medium mb-1">
+                <label
+                  htmlFor="record-expense-payee"
+                  className="block text-slate-300 font-medium mb-1"
+                >
                   Payee / Vendor Name <span className="text-red-400">*</span>
                 </label>
-                <input
-                  type="text"
+                <PayeeSearchInput
+                  id="record-expense-payee"
                   value={newPayeeName}
-                  onChange={(e) => setNewPayeeName(e.target.value)}
-                  required
-                  placeholder="e.g. TNEB Electricity, City Water Works"
-                  className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-white focus:outline-none focus:border-amber-500"
+                  onChange={setNewPayeeName}
+                  suggestions={payeeSuggestions}
+                  required={true}
+                  placeholder="Search past payees or type vendor..."
                 />
               </div>
             </div>
@@ -1215,22 +1253,26 @@ export const ExpensesScreen: React.FC<ExpensesScreenProps> = ({ onNavigate }) =>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
-                <label className="block text-slate-300 font-medium mb-1">Expense Category</label>
-                <select
-                  value={editCategoryId}
-                  onChange={(e) => setEditCategoryId(e.target.value)}
-                  required
-                  className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-white focus:outline-none focus:border-sky-500"
+                <label
+                  htmlFor="edit-expense-category"
+                  className="block text-slate-300 font-medium mb-1"
                 >
-                  {expenseCategories
-                    .filter((c) => c.is_active || c.id === selectedExpense.category_id)
-                    .map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.name}
-                        {c.is_active ? '' : ' (Inactive)'}
-                      </option>
-                    ))}
-                </select>
+                  Expense Category
+                </label>
+                <CategorySearchCombobox
+                  inputId="edit-expense-category"
+                  categories={expenseCategories.filter(
+                    (c) => c.is_active || c.id === selectedExpense.category_id
+                  )}
+                  selectedCategoryId={editCategoryId}
+                  onSelectCategory={setEditCategoryId}
+                  accent="amber"
+                  portalDropdown={true}
+                  compact={true}
+                  required={true}
+                  placeholder="Type to search expense category..."
+                  emptyListMessage="No expense categories found for this church."
+                />
               </div>
 
               <div>
@@ -1271,13 +1313,19 @@ export const ExpensesScreen: React.FC<ExpensesScreenProps> = ({ onNavigate }) =>
               </div>
 
               <div>
-                <label className="block text-slate-300 font-medium mb-1">Payee / Vendor Name</label>
-                <input
-                  type="text"
+                <label
+                  htmlFor="edit-expense-payee"
+                  className="block text-slate-300 font-medium mb-1"
+                >
+                  Payee / Vendor Name
+                </label>
+                <PayeeSearchInput
+                  id="edit-expense-payee"
                   value={editPayeeName}
-                  onChange={(e) => setEditPayeeName(e.target.value)}
-                  required
-                  className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-white focus:outline-none focus:border-sky-500"
+                  onChange={setEditPayeeName}
+                  suggestions={payeeSuggestions}
+                  required={true}
+                  placeholder="Search past payees or type vendor..."
                 />
               </div>
             </div>
