@@ -19,6 +19,8 @@ import {
   validateExpenseInput,
   computeExpenseCurrentMonthSummary,
   buildPayeeSuggestions,
+  sortReceivingAccountsCashFirst,
+  pickDefaultCashReceivingAccountId,
   EXPENSE_PAYMENT_METHODS,
   type DashboardExpenseInput,
 } from '../../lib/domain-logic';
@@ -271,7 +273,7 @@ export const ExpensesScreen: React.FC<ExpensesScreenProps> = ({ onNavigate }) =>
       setExpenses(allFyExpenses);
       setCurrentMonthExpenses(monthExpRows ?? allFyExpenses);
       setExpenseCategories((catData || []) as ExpenseCategory[]);
-      setAccounts((accData || []) as ReceivingAccount[]);
+      setAccounts(sortReceivingAccountsCashFirst((accData || []) as ReceivingAccount[]));
     } catch (err: unknown) {
       console.error('Error loading church expenses:', err);
       setLoadError(getErrorMessage(err, 'Unable to load expense records.'));
@@ -383,7 +385,7 @@ export const ExpensesScreen: React.FC<ExpensesScreenProps> = ({ onNavigate }) =>
     setNewAmount('');
     setNewDate(getTodayKolkataISO());
     setNewCategoryId('');
-    setNewAccountId(activeAccounts[0]?.id || '');
+    setNewAccountId(pickDefaultCashReceivingAccountId(activeAccounts));
     setNewPaymentMethod('Cash');
     setNewPayeeName('');
     setNewBillRef('');

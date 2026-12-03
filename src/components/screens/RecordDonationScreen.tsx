@@ -707,7 +707,7 @@ export const RecordDonationScreen: React.FC<RecordDonationScreenProps> = ({ onDo
             >
               {accounts.map((a) => (
                 <option key={a.id} value={a.id}>
-                  {a.account_name} ({a.account_type.toUpperCase()})
+                  {a.account_name}
                 </option>
               ))}
             </select>
