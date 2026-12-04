@@ -531,29 +531,8 @@ CREATE INDEX IF NOT EXISTS idx_expense_revisions_expense
 CREATE INDEX IF NOT EXISTS idx_expense_revisions_church
     ON public.expense_revisions(church_id, created_at DESC);
 
--- 24. BROADCAST CAMPAIGNS (Church-scoped bulk member SMS broadcasts)
-CREATE TABLE IF NOT EXISTS public.broadcast_campaigns (
-    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
-    church_id UUID NOT NULL REFERENCES public.churches(id) ON DELETE CASCADE,
-    title TEXT NOT NULL CHECK (length(trim(title)) > 0),
-    message_template TEXT NOT NULL CHECK (length(trim(message_template)) > 0),
-    audience_filter JSONB,
-    total_targeted INT NOT NULL DEFAULT 0,
-    sent_count INT NOT NULL DEFAULT 0,
-    failed_count INT NOT NULL DEFAULT 0,
-    skipped_no_phone_count INT NOT NULL DEFAULT 0,
-    created_by UUID REFERENCES auth.users(id),
-    created_at TIMESTAMPTZ NOT NULL DEFAULT timezone('utc'::text, now())
-);
-CREATE INDEX IF NOT EXISTS idx_broadcast_campaigns_church
-    ON public.broadcast_campaigns(church_id, created_at DESC);
-
-ALTER TABLE public.notification_jobs
-    ADD COLUMN IF NOT EXISTS broadcast_id UUID REFERENCES public.broadcast_campaigns(id) ON DELETE SET NULL;
 ALTER TABLE public.notification_jobs
     ADD COLUMN IF NOT EXISTS member_id UUID REFERENCES public.members(id) ON DELETE SET NULL;
-CREATE INDEX IF NOT EXISTS idx_notification_jobs_broadcast
-    ON public.notification_jobs(broadcast_id) WHERE broadcast_id IS NOT NULL;
 
 -- ==============================================================================
 -- SECTION 2: AUTH USER PROFILE TRIGGER
@@ -874,7 +853,6 @@ ALTER TABLE public.church_url_shorteners ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.expense_categories ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.expenses ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.expense_revisions ENABLE ROW LEVEL SECURITY;
-ALTER TABLE public.broadcast_campaigns ENABLE ROW LEVEL SECURITY;
 
 -- ==============================================================================
 -- SECTION 4: SECURITY HELPER FUNCTIONS
@@ -1245,17 +1223,6 @@ CREATE POLICY "Church admins and accountants can view expense revisions"
 
 GRANT SELECT ON public.expenses TO authenticated;
 GRANT SELECT ON public.expense_revisions TO authenticated;
-
--- 20. BROADCAST CAMPAIGNS RLS (Readable by Platform Admin & Accountant; writes strictly via server-side Edge Function)
-DROP POLICY IF EXISTS "Church admins and accountants can view broadcast campaigns" ON public.broadcast_campaigns;
-CREATE POLICY "Church admins and accountants can view broadcast campaigns"
-    ON public.broadcast_campaigns FOR SELECT
-    USING (
-        public.is_platform_admin(auth.uid())
-        OR public.get_auth_church_role(church_id, auth.uid()) = 'accountant'
-    );
-
-GRANT SELECT ON public.broadcast_campaigns TO authenticated;
 
 -- ==============================================================================
 -- SECTION 6: ATOMIC BUSINESS & SECURITY DEFINER RPCS
@@ -5210,112 +5177,6 @@ $$;
 
 REVOKE ALL ON FUNCTION public.get_church_leaderboard(UUID, DATE, DATE) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.get_church_leaderboard(UUID, DATE, DATE) TO authenticated;
-
-CREATE OR REPLACE FUNCTION public.get_church_transaction_sms_enabled(
-    p_church_id UUID
-)
-RETURNS BOOLEAN
-LANGUAGE sql
-STABLE
-SECURITY DEFINER
-SET search_path = public
-AS $$
-    SELECT COALESCE(
-        (
-            SELECT CASE
-                WHEN jsonb_typeof(cs.setting_value -> 'transaction_sms_enabled') = 'boolean'
-                    THEN (cs.setting_value ->> 'transaction_sms_enabled')::BOOLEAN
-                ELSE true
-            END
-            FROM public.church_settings cs
-            WHERE cs.church_id = p_church_id
-              AND cs.setting_key = 'transaction_sms_preferences'
-            LIMIT 1
-        ),
-        true
-    );
-$$;
-
-REVOKE ALL ON FUNCTION public.get_church_transaction_sms_enabled(UUID) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION public.get_church_transaction_sms_enabled(UUID) TO authenticated;
-
-CREATE OR REPLACE FUNCTION public.upsert_church_transaction_sms_setting(
-    p_church_id UUID,
-    p_enabled BOOLEAN DEFAULT true
-)
-RETURNS JSONB
-LANGUAGE plpgsql
-SECURITY DEFINER
-SET search_path = public
-AS $$
-DECLARE
-    v_actor_id UUID := auth.uid();
-    v_prev_enabled BOOLEAN;
-    v_new_enabled BOOLEAN := COALESCE(p_enabled, true);
-    v_new_value JSONB;
-    v_now TIMESTAMPTZ := timezone('utc'::text, now());
-BEGIN
-    IF v_actor_id IS NULL THEN
-        RAISE EXCEPTION 'Authentication required.';
-    END IF;
-
-    IF NOT public.is_platform_admin(v_actor_id) THEN
-        RAISE EXCEPTION 'Only Platform Admins can update transaction SMS settings.';
-    END IF;
-
-    IF NOT EXISTS (SELECT 1 FROM public.churches WHERE id = p_church_id) THEN
-        RAISE EXCEPTION 'Church not found.';
-    END IF;
-
-    v_prev_enabled := public.get_church_transaction_sms_enabled(p_church_id);
-    v_new_value := jsonb_build_object('transaction_sms_enabled', v_new_enabled);
-
-    INSERT INTO public.church_settings (
-        church_id,
-        setting_key,
-        setting_value,
-        updated_at,
-        updated_by
-    ) VALUES (
-        p_church_id,
-        'transaction_sms_preferences',
-        v_new_value,
-        v_now,
-        v_actor_id
-    )
-    ON CONFLICT (church_id, setting_key) DO UPDATE SET
-        setting_value = EXCLUDED.setting_value,
-        updated_at = EXCLUDED.updated_at,
-        updated_by = EXCLUDED.updated_by;
-
-    INSERT INTO public.audit_logs (
-        church_id,
-        actor_user_id,
-        action,
-        entity_type,
-        entity_id,
-        change_summary,
-        previous_state,
-        new_state,
-        reason
-    ) VALUES (
-        p_church_id,
-        v_actor_id,
-        'church.transaction_sms_setting_updated',
-        'church_setting',
-        p_church_id::text || ':transaction_sms_preferences',
-        'Updated Record New Donation transaction SMS setting (enabled=' || v_new_enabled || ')',
-        jsonb_build_object('transaction_sms_enabled', v_prev_enabled),
-        v_new_value,
-        'Church transaction SMS setting updated'
-    );
-
-    RETURN v_new_value;
-END;
-$$;
-
-REVOKE ALL ON FUNCTION public.upsert_church_transaction_sms_setting(UUID, BOOLEAN) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION public.upsert_church_transaction_sms_setting(UUID, BOOLEAN) TO authenticated;
 
 -- ==============================================================================
 -- SECTION 7: BACKFILL PROFILES FOR EXISTING AUTH USERS (IF ANY REMAIN)

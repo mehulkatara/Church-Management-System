@@ -16,7 +16,6 @@ import {
   Settings,
   User,
   Wallet,
-  Megaphone,
 } from 'lucide-react';
 
 export type ScreenId =
@@ -29,7 +28,6 @@ export type ScreenId =
   | 'categories'
   | 'reports'
   | 'leaderboard'
-  | 'broadcast'
   | 'notifications'
   | 'audit'
   | 'churches'
@@ -161,16 +159,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
             <div className="flex items-center gap-2.5">
               <Trophy className="w-4 h-4" />
               <span>Leaderboard</span>
-            </div>
-          </button>
-        )}
-
-        {/* Member Broadcast (Admin & Accountant) */}
-        {isAccountantOrAdmin && (
-          <button onClick={() => handleNav('broadcast')} className={navItemClass('broadcast')}>
-            <div className="flex items-center gap-2.5">
-              <Megaphone className="w-4 h-4" />
-              <span>Member Broadcast</span>
             </div>
           </button>
         )}

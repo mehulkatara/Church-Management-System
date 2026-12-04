@@ -1,17 +1,6 @@
-import { supabase, supabaseConfig } from './supabase';
-import {
-  DEFAULT_ANDROID_SMS_GATEWAY_URL,
-  DEFAULT_TRANSACTION_SMS_PREFERENCES,
-  normalizeTransactionSmsPreferences,
-} from './domain-logic';
-import type {
-  AndroidSmsGatewayStatus,
-  TransactionSmsPreferences,
-} from '../types/database';
-
-export const TRANSACTION_SMS_SETTINGS_KEY = 'transaction_sms_preferences';
-export const TRANSACTION_SMS_PREFS_EVENT = 'cms:transaction-sms-preferences-changed';
-const PREVIEW_TX_SMS_PREFS_PREFIX = 'cms_preview_tx_sms_prefs_';
+import { supabase } from './supabase';
+import { DEFAULT_ANDROID_SMS_GATEWAY_URL } from './domain-logic';
+import type { AndroidSmsGatewayStatus } from '../types/database';
 
 export interface SmsDispatchResponse {
   ok: boolean;
@@ -118,99 +107,6 @@ export async function upsertChurchSmsGateway(params: {
   }
 
   return data as AndroidSmsGatewayStatus;
-}
-
-function isPreviewContext(): boolean {
-  if (typeof window === 'undefined') return false;
-  return (
-    !supabaseConfig.isConfigured ||
-    Boolean(window.sessionStorage.getItem('cms_preview_persona'))
-  );
-}
-
-export function loadPreviewTransactionSmsPreferences(
-  churchId: string
-): TransactionSmsPreferences {
-  if (typeof window === 'undefined' || !churchId) {
-    return { ...DEFAULT_TRANSACTION_SMS_PREFERENCES };
-  }
-  try {
-    const raw = window.localStorage.getItem(`${PREVIEW_TX_SMS_PREFS_PREFIX}${churchId}`);
-    if (!raw) return { ...DEFAULT_TRANSACTION_SMS_PREFERENCES };
-    return normalizeTransactionSmsPreferences(JSON.parse(raw));
-  } catch {
-    return { ...DEFAULT_TRANSACTION_SMS_PREFERENCES };
-  }
-}
-
-export async function getChurchTransactionSmsPreferences(
-  churchId: string
-): Promise<TransactionSmsPreferences> {
-  if (!churchId) return { ...DEFAULT_TRANSACTION_SMS_PREFERENCES };
-
-  if (isPreviewContext() || !supabase) {
-    return loadPreviewTransactionSmsPreferences(churchId);
-  }
-
-  const { data, error } = await supabase
-    .from('church_settings')
-    .select('setting_value')
-    .eq('church_id', churchId)
-    .eq('setting_key', TRANSACTION_SMS_SETTINGS_KEY)
-    .maybeSingle();
-
-  if (error || !data) {
-    return { ...DEFAULT_TRANSACTION_SMS_PREFERENCES };
-  }
-
-  return normalizeTransactionSmsPreferences(data.setting_value);
-}
-
-export async function saveChurchTransactionSmsPreferences(params: {
-  churchId: string;
-  transactionSmsEnabled: boolean;
-}): Promise<TransactionSmsPreferences> {
-  const normalized = normalizeTransactionSmsPreferences({
-    transaction_sms_enabled: params.transactionSmsEnabled,
-  });
-
-  if (isPreviewContext() || !supabase) {
-    if (typeof window !== 'undefined' && params.churchId) {
-      try {
-        window.localStorage.setItem(
-          `${PREVIEW_TX_SMS_PREFS_PREFIX}${params.churchId}`,
-          JSON.stringify(normalized)
-        );
-        window.dispatchEvent(
-          new CustomEvent(TRANSACTION_SMS_PREFS_EVENT, {
-            detail: { churchId: params.churchId, preferences: normalized },
-          })
-        );
-      } catch {
-        // ignore storage errors in preview
-      }
-    }
-    return normalized;
-  }
-
-  const { data, error } = await supabase.rpc('upsert_church_transaction_sms_setting', {
-    p_church_id: params.churchId,
-    p_enabled: normalized.transaction_sms_enabled,
-  });
-
-  if (error) {
-    throw new Error(error.message || 'Failed to save transaction SMS setting.');
-  }
-
-  const saved = normalizeTransactionSmsPreferences(data);
-  if (typeof window !== 'undefined') {
-    window.dispatchEvent(
-      new CustomEvent(TRANSACTION_SMS_PREFS_EVENT, {
-        detail: { churchId: params.churchId, preferences: saved },
-      })
-    );
-  }
-  return saved;
 }
 
 export async function dispatchDonationSms(params: {
@@ -357,73 +253,5 @@ export async function sendTestSms(params: {
     jobId: data?.jobId,
     externalId: data?.externalId,
     message: data?.message || 'Test SMS processed.',
-  };
-}
-
-export interface BroadcastDispatchResponse {
-  ok: boolean;
-  status: 'completed' | 'partial' | 'failed' | 'not_configured';
-  campaignId?: string;
-  totalTargeted: number;
-  sentCount: number;
-  failedCount: number;
-  skippedNoPhoneCount: number;
-  message: string;
-}
-
-export async function sendMemberBroadcastSms(params: {
-  churchId: string;
-  title: string;
-  messageTemplate: string;
-  audienceMode: 'all_active' | 'village' | 'selected';
-  villageFilter?: string | null;
-  memberIds?: string[];
-}): Promise<BroadcastDispatchResponse> {
-  if (!supabase) {
-    return {
-      ok: false,
-      status: 'not_configured',
-      totalTargeted: 0,
-      sentCount: 0,
-      failedCount: 0,
-      skippedNoPhoneCount: 0,
-      message: 'Preview mode active: live SMS broadcast requires a Supabase connection.',
-    };
-  }
-
-  const { data, error } = await supabase.functions.invoke('sms-gateway-dispatch', {
-    body: {
-      action: 'send_broadcast',
-      churchId: params.churchId,
-      title: params.title,
-      messageTemplate: params.messageTemplate,
-      audienceMode: params.audienceMode,
-      villageFilter: params.villageFilter ?? null,
-      memberIds: params.memberIds ?? [],
-    },
-  });
-
-  if (error) {
-    const errMsg = await extractFunctionError(error);
-    return {
-      ok: false,
-      status: 'failed',
-      totalTargeted: 0,
-      sentCount: 0,
-      failedCount: 0,
-      skippedNoPhoneCount: 0,
-      message: errMsg,
-    };
-  }
-
-  return {
-    ok: Boolean(data?.ok),
-    status: data?.status || (data?.ok ? 'completed' : 'failed'),
-    campaignId: data?.campaignId,
-    totalTargeted: Number(data?.totalTargeted || 0),
-    sentCount: Number(data?.sentCount || 0),
-    failedCount: Number(data?.failedCount || 0),
-    skippedNoPhoneCount: Number(data?.skippedNoPhoneCount || 0),
-    message: data?.message || 'Broadcast processed.',
   };
 }

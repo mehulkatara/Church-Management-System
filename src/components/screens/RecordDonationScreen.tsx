@@ -15,8 +15,6 @@ import { checkReceiptAvailability } from '../../lib/receipt-availability';
 import {
   dispatchDonationSms,
   retrySmsJob,
-  getChurchTransactionSmsPreferences,
-  TRANSACTION_SMS_PREFS_EVENT,
   SmsDispatchResponse,
 } from '../../lib/sms-gateway';
 import { MemberSearchCombobox } from '../common/MemberSearchCombobox';
@@ -99,7 +97,6 @@ export const RecordDonationScreen: React.FC<RecordDonationScreenProps> = ({ onDo
     | { state: 'done'; result: SmsDispatchResponse }
   >({ state: 'idle' });
   const [isRetryingSms, setIsRetryingSms] = useState(false);
-  const [transactionSmsEnabled, setTransactionSmsEnabled] = useState(true);
 
   const generateIdempotencyKey = () =>
     typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
@@ -137,39 +134,6 @@ export const RecordDonationScreen: React.FC<RecordDonationScreenProps> = ({ onDo
 
     return () => clearTimeout(timer);
   }, [activeChurch?.id, activeChurch?.code, donationDate, receiptBuild.valid, receiptBuild.numericValue]);
-
-  // Load & subscribe to Transaction SMS preference for active church
-  useEffect(() => {
-    if (!activeChurch?.id) {
-      setTransactionSmsEnabled(true);
-      return;
-    }
-
-    let cancelled = false;
-    void getChurchTransactionSmsPreferences(activeChurch.id).then((prefs) => {
-      if (!cancelled) {
-        setTransactionSmsEnabled(prefs.transaction_sms_enabled);
-      }
-    });
-
-    const handlePrefsChange = (ev: Event) => {
-      const detail = (
-        ev as CustomEvent<{ churchId?: string; preferences?: { transaction_sms_enabled?: boolean } }>
-      ).detail;
-      if (
-        detail?.churchId === activeChurch.id &&
-        typeof detail.preferences?.transaction_sms_enabled === 'boolean'
-      ) {
-        setTransactionSmsEnabled(detail.preferences.transaction_sms_enabled);
-      }
-    };
-
-    window.addEventListener(TRANSACTION_SMS_PREFS_EVENT, handlePrefsChange);
-    return () => {
-      cancelled = true;
-      window.removeEventListener(TRANSACTION_SMS_PREFS_EVENT, handlePrefsChange);
-    };
-  }, [activeChurch?.id]);
 
   // Fetch church master data
   useEffect(() => {
@@ -293,15 +257,7 @@ export const RecordDonationScreen: React.FC<RecordDonationScreenProps> = ({ onDo
         onDonationSaved(data.id);
       }
 
-      // Check latest Church Settings preference before dispatching transaction SMS
-      const txSmsPrefs = await getChurchTransactionSmsPreferences(activeChurch.id).catch(() => ({
-        transaction_sms_enabled: transactionSmsEnabled,
-      }));
-      setTransactionSmsEnabled(txSmsPrefs.transaction_sms_enabled);
-
-      if (!txSmsPrefs.transaction_sms_enabled) {
-        setSmsStatus({ state: 'disabled' });
-      } else if (savedInfo.memberPhone && data?.id) {
+      if (savedInfo.memberPhone && data?.id) {
         setSmsStatus({ state: 'sending' });
         void dispatchDonationSms({
           churchId: activeChurch.id,
@@ -431,8 +387,7 @@ export const RecordDonationScreen: React.FC<RecordDonationScreenProps> = ({ onDo
               <div className="text-xs text-slate-300 bg-slate-900 border border-slate-800 p-2.5 rounded-xl flex items-center gap-2">
                 <AlertCircle className="w-4 h-4 shrink-0 text-slate-400" />
                 <span>
-                  Transaction SMS on donation save is currently turned off in Church Administration
-                  Settings.
+                  Automatic SMS delivery is currently paused or unconfigured in Church Settings.
                 </span>
               </div>
             ) : !savedDonation.memberPhone ? (

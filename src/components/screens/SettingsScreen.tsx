@@ -24,8 +24,6 @@ import {
   getChurchSmsGatewayStatus,
   upsertChurchSmsGateway,
   sendTestSms,
-  getChurchTransactionSmsPreferences,
-  saveChurchTransactionSmsPreferences,
 } from '../../lib/sms-gateway';
 import {
   getChurchUrlShortenerStatus,
@@ -86,7 +84,7 @@ export const SettingsScreen: React.FC = () => {
   const [lbSuccess, setLbSuccess] = useState<string | null>(null);
   const [lbError, setLbError] = useState<string | null>(null);
 
-  // Android SMS Gateway & Transaction SMS State
+  // Android SMS Gateway State
   const [gwStatus, setGwStatus] = useState<AndroidSmsGatewayStatus | null>(null);
   const [isLoadingGw, setIsLoadingGw] = useState(false);
   const [gwEnabled, setGwEnabled] = useState(true);
@@ -101,11 +99,6 @@ export const SettingsScreen: React.FC = () => {
   const [testPhone, setTestPhone] = useState('');
   const [isSendingTest, setIsSendingTest] = useState(false);
   const [testResult, setTestResult] = useState<{ ok: boolean; text: string } | null>(null);
-  const [txSmsEnabled, setTxSmsEnabled] = useState(true);
-  const [isLoadingTxSms, setIsLoadingTxSms] = useState(false);
-  const [isSavingTxSms, setIsSavingTxSms] = useState(false);
-  const [txSmsSuccess, setTxSmsSuccess] = useState<string | null>(null);
-  const [txSmsError, setTxSmsError] = useState<string | null>(null);
 
   // UrlVanish Member Link Shortener State (Platform Admin only)
   const [urlShortenerStatus, setUrlShortenerStatus] =
@@ -161,64 +154,6 @@ export const SettingsScreen: React.FC = () => {
       cancelled = true;
     };
   }, [activeChurch?.id, canViewSmsStatus]);
-
-  useEffect(() => {
-    if (!activeChurch?.id || !canViewSmsStatus) {
-      setTxSmsEnabled(true);
-      return;
-    }
-
-    let cancelled = false;
-    const loadTxSmsPrefs = async () => {
-      setIsLoadingTxSms(true);
-      setTxSmsSuccess(null);
-      setTxSmsError(null);
-      try {
-        const prefs = await getChurchTransactionSmsPreferences(activeChurch.id);
-        if (!cancelled) {
-          setTxSmsEnabled(prefs.transaction_sms_enabled);
-        }
-      } catch {
-        if (!cancelled) {
-          setTxSmsEnabled(true);
-        }
-      } finally {
-        if (!cancelled) setIsLoadingTxSms(false);
-      }
-    };
-
-    void loadTxSmsPrefs();
-    return () => {
-      cancelled = true;
-    };
-  }, [activeChurch?.id, canViewSmsStatus]);
-
-  const handleSaveTransactionSmsSetting = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!activeChurch || !canEditChurchSettings) return;
-
-    setTxSmsSuccess(null);
-    setTxSmsError(null);
-    setIsSavingTxSms(true);
-    try {
-      const saved = await saveChurchTransactionSmsPreferences({
-        churchId: activeChurch.id,
-        transactionSmsEnabled: txSmsEnabled,
-      });
-      setTxSmsEnabled(saved.transaction_sms_enabled);
-      setTxSmsSuccess(
-        saved.transaction_sms_enabled
-          ? 'Transaction SMS on Record New Donation is now enabled.'
-          : 'Transaction SMS on Record New Donation is now disabled (Member Broadcast SMS remains unaffected).'
-      );
-    } catch (err: unknown) {
-      setTxSmsError(
-        err instanceof Error ? err.message : 'Failed to save transaction SMS setting.'
-      );
-    } finally {
-      setIsSavingTxSms(false);
-    }
-  };
 
   useEffect(() => {
     if (!activeChurch?.id || !canConfigureUrlShortener) {
@@ -832,7 +767,7 @@ export const SettingsScreen: React.FC = () => {
           )}
         </div>
 
-        {/* Android SMS Gateway & Transaction SMS Configuration */}
+        {/* Android SMS Gateway Configuration */}
         <div className="pt-4 border-t border-slate-800 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2 text-white font-semibold">
@@ -859,9 +794,9 @@ export const SettingsScreen: React.FC = () => {
           </div>
 
           <p className="text-slate-400 text-[11px] leading-relaxed">
-            Automatically dispatches receipt confirmations and member broadcasts through your Android
-            phone running <strong className="text-slate-200">capcom6 Android SMS Gateway</strong> in
-            Cloud Server mode (<span className="font-mono text-sky-300">api.sms-gate.app</span>).
+            Automatically dispatches receipt confirmation SMS messages through your Android phone
+            running <strong className="text-slate-200">capcom6 Android SMS Gateway</strong> in Cloud
+            Server mode (<span className="font-mono text-sky-300">api.sms-gate.app</span>).
             Credentials stay isolated on the server and are never readable by members or browser
             scripts.
           </p>
@@ -879,12 +814,6 @@ export const SettingsScreen: React.FC = () => {
                 </span>
               </div>
               <div className="flex items-center justify-between">
-                <span className="text-slate-400">Transaction SMS (Record New Donation)</span>
-                <span className="font-medium text-white">
-                  {txSmsEnabled ? 'Enabled' : 'Disabled'}
-                </span>
-              </div>
-              <div className="flex items-center justify-between">
                 <span className="text-slate-400">Gateway Connection</span>
                 <span className="font-medium text-white">
                   {gwStatus?.configured && gwStatus.enabled
@@ -897,68 +826,6 @@ export const SettingsScreen: React.FC = () => {
             </div>
           ) : (
             <div className="space-y-4">
-              {txSmsSuccess && (
-                <div className="p-3 bg-emerald-500/10 border border-emerald-500/20 text-emerald-300 rounded-xl text-xs flex items-center gap-2">
-                  <CheckCircle2 className="w-4 h-4 shrink-0" />
-                  <span>{txSmsSuccess}</span>
-                </div>
-              )}
-
-              {txSmsError && (
-                <div className="p-3 bg-red-500/10 border border-red-500/20 text-red-300 rounded-xl text-xs flex items-center gap-2">
-                  <AlertCircle className="w-4 h-4 shrink-0" />
-                  <span>{txSmsError}</span>
-                </div>
-              )}
-
-              <form
-                onSubmit={handleSaveTransactionSmsSetting}
-                className="space-y-3 bg-slate-950 p-4 rounded-2xl border border-slate-800"
-              >
-                <label className="flex items-center justify-between gap-3 cursor-pointer">
-                  <div>
-                    <span className="block text-xs font-semibold text-white">
-                      Enable Transaction SMS on Record New Donation
-                    </span>
-                    <span className="text-[11px] text-slate-400">
-                      Automatically sends a receipt confirmation SMS when staff record a donation.
-                      Turning this off pauses receipt SMS while keeping Member Broadcast SMS active.
-                    </span>
-                  </div>
-                  <input
-                    type="checkbox"
-                    checked={txSmsEnabled}
-                    disabled={isLoadingTxSms || isSavingTxSms}
-                    onChange={(e) => {
-                      setTxSmsEnabled(e.target.checked);
-                      if (txSmsSuccess) setTxSmsSuccess(null);
-                      if (txSmsError) setTxSmsError(null);
-                    }}
-                    className="w-4 h-4 accent-sky-500 rounded cursor-pointer shrink-0"
-                  />
-                </label>
-
-                <div className="pt-2 border-t border-slate-800/80 flex flex-wrap items-center justify-between gap-3">
-                  <span className="text-[11px] text-slate-500">
-                    Record New Donation SMS: {txSmsEnabled ? 'Enabled' : 'Disabled'}
-                  </span>
-                  <button
-                    type="submit"
-                    disabled={isSavingTxSms || isLoadingTxSms}
-                    className="bg-sky-600 hover:bg-sky-500 disabled:opacity-60 text-white font-semibold px-4 py-2 rounded-xl flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0"
-                  >
-                    {isSavingTxSms ? (
-                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                    ) : (
-                      <Save className="w-3.5 h-3.5" />
-                    )}
-                    <span>
-                      {isSavingTxSms ? 'Saving...' : 'Save Transaction SMS Setting'}
-                    </span>
-                  </button>
-                </div>
-              </form>
-
               {gwSuccess && (
                 <div className="p-3 bg-emerald-500/10 border border-emerald-500/20 text-emerald-300 rounded-xl text-xs flex items-center gap-2">
                   <CheckCircle2 className="w-4 h-4 shrink-0" />
@@ -980,8 +847,8 @@ export const SettingsScreen: React.FC = () => {
                       Enable Android SMS Gateway Connection
                     </span>
                     <span className="text-[11px] text-slate-400">
-                      Master connection switch used for both Transaction SMS and Member Broadcast
-                      campaigns; failures never undo saved donations.
+                      Master connection switch for automatic donation receipt SMS; failures never
+                      undo saved donations.
                     </span>
                   </div>
                   <input
