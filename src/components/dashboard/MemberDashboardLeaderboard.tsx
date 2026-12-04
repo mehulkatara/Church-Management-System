@@ -75,7 +75,13 @@ export const MemberDashboardLeaderboard: React.FC<MemberDashboardLeaderboardProp
 
     if (isPreviewMode) {
       const applyMask = leaderboardPreferences.mask_member_names;
-      const previewSelfId = activeRole === 'member' ? 'u-member-002' : null;
+      const previewSelfId =
+        activeRole === 'member' ||
+        activeRole === 'accountant' ||
+        activeRole === 'analytics' ||
+        activeRole === 'collector'
+          ? 'u-member-002'
+          : null;
       const computed = calculateRankings(PREVIEW_SAMPLE_DONORS).map((entry) => ({
         ...entry,
         memberName:

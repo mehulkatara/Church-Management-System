@@ -1,6 +1,10 @@
 import React from 'react';
 import { useAuth } from '../../context/AuthContext';
 import {
+  canAccessPersonalDonationView,
+  canGenerateBulkFinancialReports,
+} from '../../lib/domain-logic';
+import {
   LayoutDashboard,
   PlusCircle,
   Receipt,
@@ -16,10 +20,12 @@ import {
   Settings,
   User,
   Wallet,
+  Heart,
 } from 'lucide-react';
 
 export type ScreenId =
   | 'dashboard'
+  | 'my_donations'
   | 'record_donation'
   | 'donations'
   | 'expenses'
@@ -64,7 +70,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
     activeRole === 'collector' ||
     isPlatformAdmin;
   const isAdmin = isPlatformAdmin;
-  const isMember = activeRole === 'member';
+  const canSeeMyDonations = canAccessPersonalDonationView(activeRole);
+  const canSeeBulkReports = canGenerateBulkFinancialReports(activeRole);
   const showLeaderboardNav = isStaff;
 
   const handleNav = (screen: ScreenId) => {
@@ -102,6 +109,15 @@ export const Sidebar: React.FC<SidebarProps> = ({
             <span>Dashboard</span>
           </div>
         </button>
+
+        {canSeeMyDonations && (
+          <button onClick={() => handleNav('my_donations')} className={navItemClass('my_donations')}>
+            <div className="flex items-center gap-2.5">
+              <Heart className="w-4 h-4" />
+              <span>My Donations</span>
+            </div>
+          </button>
+        )}
 
         {/* Transactions & Records */}
         {isStaff && (
@@ -160,7 +176,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         <button onClick={() => handleNav('reports')} className={navItemClass('reports')}>
           <div className="flex items-center gap-2.5">
             <FileSpreadsheet className="w-4 h-4" />
-            <span>{isMember ? 'My Statements' : 'Financial Reports'}</span>
+            <span>{canSeeBulkReports ? 'Financial Reports' : 'My Statements'}</span>
           </div>
         </button>
 

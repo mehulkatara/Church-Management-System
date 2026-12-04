@@ -99,7 +99,13 @@ export const LeaderboardScreen: React.FC = () => {
       const applyPreviewMask = !isStaff && leaderboardPreferences.mask_member_names;
       setServerNamesMasked(applyPreviewMask);
 
-      const previewSelfId = activeRole === 'member' ? 'u-member-002' : null;
+      const previewSelfId =
+        activeRole === 'member' ||
+        activeRole === 'accountant' ||
+        activeRole === 'analytics' ||
+        activeRole === 'collector'
+          ? 'u-member-002'
+          : null;
       setCurrentMemberId(previewSelfId);
 
       if (hiddenForMember) {

@@ -1691,3 +1691,28 @@ test('Analytics role permits read-only viewing and report exports while strictly
     assert.equal(res.allowed, false, `Expected analytics role to be denied action: ${action}`);
   }
 });
+
+import {
+  canAccessPersonalDonationView,
+  canGenerateBulkFinancialReports,
+} from './domain-logic';
+
+test('Accountant, Analytics, and Collector receive personal Member-style donation view while bulk reports stay restricted', () => {
+  assert.equal(canAccessPersonalDonationView('accountant'), true);
+  assert.equal(canAccessPersonalDonationView('analytics'), true);
+  assert.equal(canAccessPersonalDonationView('collector'), true);
+
+  // Member already defaults to Member Dashboard; Platform Admin & None do not show staff personal tab
+  assert.equal(canAccessPersonalDonationView('member'), false);
+  assert.equal(canAccessPersonalDonationView('platform_admin'), false);
+  assert.equal(canAccessPersonalDonationView('none'), false);
+
+  // Collectors and Members only access personal statements, while Accountant/Analytics/Admin access bulk reports
+  assert.equal(canGenerateBulkFinancialReports('platform_admin'), true);
+  assert.equal(canGenerateBulkFinancialReports('accountant'), true);
+  assert.equal(canGenerateBulkFinancialReports('analytics'), true);
+  assert.equal(canGenerateBulkFinancialReports('collector'), false);
+  assert.equal(canGenerateBulkFinancialReports('member'), false);
+  assert.equal(canGenerateBulkFinancialReports('none'), false);
+});
+

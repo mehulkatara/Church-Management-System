@@ -26,11 +26,13 @@ import {
   buildMonthlyDonationComparison,
   buildMonthlyExpenseComparison,
   buildMonthlyCashFlowComparison,
+  canAccessPersonalDonationView,
   type DashboardDonationInput,
   type DashboardExpenseInput,
 } from '../../lib/domain-logic';
 import { DashboardAnalytics } from '../dashboard/DashboardAnalytics';
 import { MemberDashboardLeaderboard } from '../dashboard/MemberDashboardLeaderboard';
+import { MyDonationsView } from './MyDonationsScreen';
 import {
   PlusCircle,
   ArrowRight,
@@ -134,13 +136,17 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({ onNavigate }) 
     activeRole === 'collector' ||
     isPlatformAdmin;
   const isMember = activeRole === 'member';
+  const showPersonalViewSwitcher = canAccessPersonalDonationView(activeRole);
+  const [dashboardViewMode, setDashboardViewMode] = useState<'church' | 'personal'>('church');
+  const isShowingPersonalView = showPersonalViewSwitcher && dashboardViewMode === 'personal';
 
-  // Reset selected FY and manual override when switching churches
+  // Reset selected FY, view mode, and manual override when switching churches or roles
   useEffect(() => {
     hasUserSelectedFyRef.current = false;
     setSelectedFy(getFinancialYear(new Date()).fyCode);
     setDiscoveredFyInputs([]);
-  }, [activeChurch?.id]);
+    setDashboardViewMode('church');
+  }, [activeChurch?.id, activeRole]);
 
   // Discover exact distinct Financial Years that have active DB records for this church/role
   useEffect(() => {
@@ -538,53 +544,96 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({ onNavigate }) 
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5 self-start lg:self-auto">
-          <label className="flex items-center gap-2 bg-slate-950/90 border border-slate-700 rounded-xl px-3 py-2 text-xs text-slate-300">
-            <Calendar className="w-3.5 h-3.5 text-sky-400 shrink-0" />
-            <span className="text-slate-400 whitespace-nowrap">Financial Year</span>
-            <select
-              aria-label="Financial Year"
-              value={selectedFyInfo.fyCode}
-              onChange={(e) => {
-                hasUserSelectedFyRef.current = true;
-                setSelectedFy(e.target.value);
-              }}
-              className="bg-transparent text-white font-mono font-semibold focus:outline-none cursor-pointer pr-1"
+          {showPersonalViewSwitcher && (
+            <div
+              role="tablist"
+              aria-label="Dashboard perspective"
+              className="inline-flex items-center bg-slate-950/90 border border-slate-700 rounded-xl p-1 text-xs"
             >
-              {fyOptions.map((fy) => (
-                <option key={fy.fyCode} value={fy.fyCode} className="bg-slate-900 text-white">
-                  {fy.label}
-                </option>
-              ))}
-            </select>
-          </label>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={dashboardViewMode === 'church'}
+                onClick={() => setDashboardViewMode('church')}
+                className={`px-3 py-1.5 rounded-lg font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                  dashboardViewMode === 'church'
+                    ? 'bg-sky-600 text-white shadow'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                Church Overview
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={dashboardViewMode === 'personal'}
+                onClick={() => setDashboardViewMode('personal')}
+                className={`px-3 py-1.5 rounded-lg font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                  dashboardViewMode === 'personal'
+                    ? 'bg-sky-600 text-white shadow'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                My Donations
+              </button>
+            </div>
+          )}
 
-          {isStaff && (
+          {!isShowingPersonalView && (
             <>
-              {isAdminOrAccountant && (
-                <button
-                  type="button"
-                  onClick={() => onNavigate('expenses')}
-                  className="bg-slate-800 hover:bg-slate-700 text-amber-300 border border-slate-700 font-semibold text-xs py-2.5 px-4 rounded-xl flex items-center gap-2 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+              <label className="flex items-center gap-2 bg-slate-950/90 border border-slate-700 rounded-xl px-3 py-2 text-xs text-slate-300">
+                <Calendar className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+                <span className="text-slate-400 whitespace-nowrap">Financial Year</span>
+                <select
+                  aria-label="Financial Year"
+                  value={selectedFyInfo.fyCode}
+                  onChange={(e) => {
+                    hasUserSelectedFyRef.current = true;
+                    setSelectedFy(e.target.value);
+                  }}
+                  className="bg-transparent text-white font-mono font-semibold focus:outline-none cursor-pointer pr-1"
                 >
-                  <Wallet className="w-4 h-4" />
-                  <span>{activeRole === 'analytics' ? 'View Expenses' : 'Manage Expenses'}</span>
-                </button>
-              )}
-              {canRecordDonation && (
-                <button
-                  type="button"
-                  onClick={() => onNavigate('record_donation')}
-                  className="bg-sky-600 hover:bg-sky-500 text-white font-semibold text-xs py-2.5 px-4 rounded-xl flex items-center gap-2 transition-colors shadow-lg shadow-sky-600/20 cursor-pointer whitespace-nowrap shrink-0"
-                >
-                  <PlusCircle className="w-4 h-4" />
-                  <span>Record Donation</span>
-                </button>
+                  {fyOptions.map((fy) => (
+                    <option key={fy.fyCode} value={fy.fyCode} className="bg-slate-900 text-white">
+                      {fy.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              {isStaff && (
+                <>
+                  {isAdminOrAccountant && (
+                    <button
+                      type="button"
+                      onClick={() => onNavigate('expenses')}
+                      className="bg-slate-800 hover:bg-slate-700 text-amber-300 border border-slate-700 font-semibold text-xs py-2.5 px-4 rounded-xl flex items-center gap-2 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                    >
+                      <Wallet className="w-4 h-4" />
+                      <span>{activeRole === 'analytics' ? 'View Expenses' : 'Manage Expenses'}</span>
+                    </button>
+                  )}
+                  {canRecordDonation && (
+                    <button
+                      type="button"
+                      onClick={() => onNavigate('record_donation')}
+                      className="bg-sky-600 hover:bg-sky-500 text-white font-semibold text-xs py-2.5 px-4 rounded-xl flex items-center gap-2 transition-colors shadow-lg shadow-sky-600/20 cursor-pointer whitespace-nowrap shrink-0"
+                    >
+                      <PlusCircle className="w-4 h-4" />
+                      <span>Record Donation</span>
+                    </button>
+                  )}
+                </>
               )}
             </>
           )}
         </div>
       </div>
 
+      {isShowingPersonalView ? (
+        <MyDonationsView embedded={true} />
+      ) : (
+        <>
       {loadError && (
         <div
           role="alert"
@@ -971,6 +1020,8 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({ onNavigate }) 
           startDate={selectedFyInfo.startDate}
           endDate={selectedFyInfo.endDate}
         />
+      )}
+        </>
       )}
     </div>
   );

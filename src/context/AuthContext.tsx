@@ -423,6 +423,44 @@ export const AuthProvider: React.FC<{
         return true;
       }
 
+      if (persona === 'collector') {
+        const mockUser = {
+          id: 'u-collector-005',
+          email: 'collector@bethel.org',
+          user_metadata: { full_name: 'Samuel Raj (Collector)' },
+          created_at: baseDate,
+          app_metadata: { provider: 'google' },
+        } as unknown as User;
+        setUser(mockUser);
+        setProfile({
+          id: mockUser.id,
+          email: 'collector@bethel.org',
+          full_name: 'Samuel Raj (Collector)',
+          phone: '+919840000005',
+          created_at: baseDate,
+          updated_at: baseDate,
+        });
+        setIsPlatformAdmin(false);
+        const access: ChurchAccess = {
+          id: 'acc-collector-1',
+          church_id: targetChurch.id,
+          user_id: mockUser.id,
+          role: 'collector',
+          status: 'approved',
+          granted_at: baseDate,
+          granted_by: 'accountant',
+          notes: 'Assigned Church Collector',
+          church: targetChurch,
+        };
+        setChurchAccessList([access]);
+        setAuthorizedChurches([targetChurch]);
+        setActiveChurch(targetChurch);
+        setUserRequests([]);
+        setChurchPendingRequests([]);
+        setIsLoading(false);
+        return true;
+      }
+
       if (persona === 'member') {
         const mockUser = {
           id: 'u-member-002',

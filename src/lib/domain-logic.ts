@@ -3033,3 +3033,21 @@ export function filterPayeeSuggestions(
 } {
   return filterVillageSuggestions(suggestions, query);
 }
+
+/**
+ * Returns true for church staff roles (Accountant, Analytics, Collector)
+ * that receive a personal Member-style "My Donations" view & Dashboard switcher
+ * alongside their staff responsibilities.
+ */
+export function canAccessPersonalDonationView(role: UserRole | 'none'): boolean {
+  return role === 'accountant' || role === 'analytics' || role === 'collector';
+}
+
+/**
+ * Returns true for roles authorized to generate congregation-wide bulk reports
+ * (Platform Admin, Accountant, Analytics). Collectors and Members only generate personal statements.
+ */
+export function canGenerateBulkFinancialReports(role: UserRole | 'none'): boolean {
+  return role === 'platform_admin' || role === 'accountant' || role === 'analytics';
+}
+

@@ -22,6 +22,7 @@ import {
   isDateWithinRange,
   formatIndianDisplayDate,
   resolveReportDateRange,
+  canGenerateBulkFinancialReports,
 } from '../../lib/domain-logic';
 import { fetchAllPages } from '../../lib/supabase-pagination';
 import {
@@ -55,9 +56,8 @@ type ReportType =
 export const ReportsScreen: React.FC = () => {
   const { activeChurch, activeRole, isPlatformAdmin, user } = useAuth();
 
-  const isStaff =
-    activeRole === 'accountant' || activeRole === 'analytics' || isPlatformAdmin;
-  const isMember = activeRole === 'member';
+  const isStaff = canGenerateBulkFinancialReports(activeRole) || isPlatformAdmin;
+  const isMember = !isStaff;
 
   const activeCurrentFy = useMemo(() => getFinancialYear(new Date()), []);
   const [discoveredDonationFys, setDiscoveredDonationFys] = useState<string[]>([]);
@@ -69,6 +69,12 @@ export const ReportsScreen: React.FC = () => {
   const [reportType, setReportType] = useState<ReportType>(
     isMember ? 'member_statement' : 'transaction_register'
   );
+
+  useEffect(() => {
+    if (isMember && reportType !== 'member_statement') {
+      setReportType('member_statement');
+    }
+  }, [isMember, reportType]);
 
   const relevantFyInputs = useMemo(() => {
     if (reportType === 'expense_register' || reportType === 'category_expenses') {

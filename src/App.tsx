@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { supabaseConfig, hasOAuthCallback } from './lib/supabase';
-import { extractChurchSlugFromPath } from './lib/domain-logic';
+import { extractChurchSlugFromPath, canAccessPersonalDonationView } from './lib/domain-logic';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { SetupRequiredScreen } from './components/common/SetupRequiredScreen';
 import { Navbar } from './components/common/Navbar';
@@ -9,6 +9,7 @@ import { AuthScreen } from './components/screens/AuthScreen';
 import { CompleteProfileScreen } from './components/screens/CompleteProfileScreen';
 import { ApprovalStatusScreen } from './components/screens/ApprovalStatusScreen';
 import { DashboardScreen } from './components/screens/DashboardScreen';
+import { MyDonationsScreen } from './components/screens/MyDonationsScreen';
 import { RecordDonationScreen } from './components/screens/RecordDonationScreen';
 import { DonationsScreen } from './components/screens/DonationsScreen';
 import { ExpensesScreen } from './components/screens/ExpensesScreen';
@@ -74,9 +75,17 @@ const MainAppContent: React.FC<{
   const canRecordDonation =
     isPlatformAdmin || activeRole === 'accountant' || activeRole === 'collector';
 
+  const canAccessMyDonations = canAccessPersonalDonationView(activeRole);
+
   const canViewLeaderboard = canAccessStaffScreens;
 
   const canAccessChurchSettings = isPlatformAdmin;
+
+  useEffect(() => {
+    if (!canAccessMyDonations && currentScreen === 'my_donations') {
+      setCurrentScreen('dashboard');
+    }
+  }, [canAccessMyDonations, currentScreen]);
 
   useEffect(() => {
     if (!canViewLeaderboard && currentScreen === 'leaderboard') {
@@ -173,6 +182,8 @@ const MainAppContent: React.FC<{
     switch (currentScreen) {
       case 'dashboard':
         return <DashboardScreen onNavigate={setCurrentScreen} />;
+      case 'my_donations':
+        return <MyDonationsScreen />;
       case 'record_donation':
         return <RecordDonationScreen />;
       case 'donations':
@@ -225,6 +236,7 @@ const MainAppContent: React.FC<{
               className="bg-slate-900 border border-slate-700 text-amber-200 rounded-lg px-2.5 py-1 text-xs focus:outline-none focus:border-amber-400"
             >
               <option value="dashboard">Dashboard</option>
+              {canAccessMyDonations && <option value="my_donations">My Donations (Member View)</option>}
               {canRecordDonation && <option value="record_donation">Record Donation</option>}
               {canAccessStaffScreens && <option value="donations">Donation Registry</option>}
               {canAccessAccountantView && <option value="expenses">Church Expenses</option>}
