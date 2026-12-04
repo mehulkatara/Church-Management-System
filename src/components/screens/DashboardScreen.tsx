@@ -122,10 +122,17 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({ onNavigate }) 
 
   const isStaff =
     activeRole === 'accountant' ||
+    activeRole === 'analytics' ||
     activeRole === 'collector' ||
     isPlatformAdmin;
   const isAdminOrAccountant =
-    activeRole === 'accountant' || isPlatformAdmin;
+    activeRole === 'accountant' ||
+    activeRole === 'analytics' ||
+    isPlatformAdmin;
+  const canRecordDonation =
+    activeRole === 'accountant' ||
+    activeRole === 'collector' ||
+    isPlatformAdmin;
   const isMember = activeRole === 'member';
 
   // Reset selected FY and manual override when switching churches
@@ -560,17 +567,19 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({ onNavigate }) 
                   className="bg-slate-800 hover:bg-slate-700 text-amber-300 border border-slate-700 font-semibold text-xs py-2.5 px-4 rounded-xl flex items-center gap-2 transition-colors cursor-pointer whitespace-nowrap shrink-0"
                 >
                   <Wallet className="w-4 h-4" />
-                  <span>Manage Expenses</span>
+                  <span>{activeRole === 'analytics' ? 'View Expenses' : 'Manage Expenses'}</span>
                 </button>
               )}
-              <button
-                type="button"
-                onClick={() => onNavigate('record_donation')}
-                className="bg-sky-600 hover:bg-sky-500 text-white font-semibold text-xs py-2.5 px-4 rounded-xl flex items-center gap-2 transition-colors shadow-lg shadow-sky-600/20 cursor-pointer whitespace-nowrap shrink-0"
-              >
-                <PlusCircle className="w-4 h-4" />
-                <span>Record Donation</span>
-              </button>
+              {canRecordDonation && (
+                <button
+                  type="button"
+                  onClick={() => onNavigate('record_donation')}
+                  className="bg-sky-600 hover:bg-sky-500 text-white font-semibold text-xs py-2.5 px-4 rounded-xl flex items-center gap-2 transition-colors shadow-lg shadow-sky-600/20 cursor-pointer whitespace-nowrap shrink-0"
+                >
+                  <PlusCircle className="w-4 h-4" />
+                  <span>Record Donation</span>
+                </button>
+              )}
             </>
           )}
         </div>
@@ -741,7 +750,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({ onNavigate }) 
             </div>
           </div>
 
-          {/* Pending Approvals (Accountant and Platform Admin only) */}
+          {/* Pending Approvals (Accountant, Analytics view-only, and Platform Admin) */}
           {isAdminOrAccountant && (
             <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-2">
               <span className="text-xs text-slate-400 font-medium block">
@@ -755,7 +764,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({ onNavigate }) 
                 onClick={() => onNavigate('approvals')}
                 className="text-[11px] text-sky-400 hover:text-sky-300 underline font-medium block cursor-pointer"
               >
-                Review queue &rarr;
+                {activeRole === 'analytics' ? 'View queue' : 'Review queue'} &rarr;
               </button>
             </div>
           )}
@@ -803,7 +812,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({ onNavigate }) 
           isLoading={isLoading}
           monthlyTrend={monthlyTrend}
           categoryBreakdown={categoryBreakdown}
-          onRecordDonation={isStaff ? () => onNavigate('record_donation') : undefined}
+          onRecordDonation={canRecordDonation ? () => onNavigate('record_donation') : undefined}
           canViewExpenses={isAdminOrAccountant}
           monthlyCashFlow={monthlyCashFlow}
           expenseCategoryBreakdown={expenseCategoryBreakdown}

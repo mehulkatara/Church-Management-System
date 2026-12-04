@@ -58,6 +58,7 @@ function getErrorMessage(err: unknown, fallback: string): string {
 export const ExpensesScreen: React.FC<ExpensesScreenProps> = ({ onNavigate }) => {
   const { activeChurch, activeRole, isPlatformAdmin } = useAuth();
   const canManageExpenses = isPlatformAdmin || activeRole === 'accountant';
+  const canViewExpenses = canManageExpenses || activeRole === 'analytics';
 
   const activeCurrentFy = useMemo(() => getFinancialYear(new Date()), []);
   const [discoveredFyInputs, setDiscoveredFyInputs] = useState<string[]>([]);
@@ -170,7 +171,7 @@ export const ExpensesScreen: React.FC<ExpensesScreenProps> = ({ onNavigate }) =>
 
   // Discover exact distinct Financial Years present in church expense records
   const discoverExpenseFys = useCallback(async () => {
-    if (!supabase || !activeChurch || !canManageExpenses) {
+    if (!supabase || !activeChurch || !canViewExpenses) {
       setDiscoveredFyInputs([]);
       return;
     }
@@ -192,14 +193,14 @@ export const ExpensesScreen: React.FC<ExpensesScreenProps> = ({ onNavigate }) =>
     } catch (err) {
       console.error('Error discovering expense financial years:', err);
     }
-  }, [activeChurch, includeCancelled, canManageExpenses]);
+  }, [activeChurch, includeCancelled, canViewExpenses]);
 
   useEffect(() => {
     void discoverExpenseFys();
   }, [discoverExpenseFys]);
 
   const fetchExpensesData = useCallback(async () => {
-    if (!supabase || !activeChurch || !canManageExpenses) {
+    if (!supabase || !activeChurch || !canViewExpenses) {
       setIsLoading(false);
       return;
     }
@@ -381,6 +382,7 @@ export const ExpensesScreen: React.FC<ExpensesScreenProps> = ({ onNavigate }) =>
   };
 
   const handleOpenRecordModal = () => {
+    if (!canManageExpenses) return;
     setActionError(null);
     setNewAmount('');
     setNewDate(getTodayKolkataISO());
@@ -396,7 +398,7 @@ export const ExpensesScreen: React.FC<ExpensesScreenProps> = ({ onNavigate }) =>
 
   const handleRecordExpense = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!supabase || !activeChurch) return;
+    if (!supabase || !activeChurch || !canManageExpenses) return;
 
     const validation = validateExpenseInput({
       amount: newAmount,
@@ -534,15 +536,15 @@ export const ExpensesScreen: React.FC<ExpensesScreenProps> = ({ onNavigate }) =>
     }
   };
 
-  if (!canManageExpenses) {
+  if (!canViewExpenses) {
     return (
       <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 text-xs text-slate-300 space-y-2">
         <div className="flex items-center gap-2 text-amber-400 font-semibold text-sm">
           <AlertCircle className="w-4 h-4 shrink-0" />
-          <span>Platform Admin or Accountant Access Required</span>
+          <span>Authorized Financial View Required</span>
         </div>
         <p className="text-slate-400">
-          Church expenses and expense categories are restricted to Platform Admins and Accountants.
+          Church expenses and expense categories are restricted to Platform Admins, Accountants, and Analytics users.
         </p>
       </div>
     );
@@ -563,18 +565,20 @@ export const ExpensesScreen: React.FC<ExpensesScreenProps> = ({ onNavigate }) =>
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={handleOpenRecordModal}
-          className="bg-amber-600 hover:bg-amber-500 text-white font-semibold text-xs py-2.5 px-4 rounded-xl flex items-center gap-2 transition-colors cursor-pointer whitespace-nowrap self-start sm:self-auto"
-        >
-          <Plus className="w-4 h-4" />
-          <span>Record Expense</span>
-        </button>
+        {canManageExpenses && (
+          <button
+            type="button"
+            onClick={handleOpenRecordModal}
+            className="bg-amber-600 hover:bg-amber-500 text-white font-semibold text-xs py-2.5 px-4 rounded-xl flex items-center gap-2 transition-colors cursor-pointer whitespace-nowrap self-start sm:self-auto"
+          >
+            <Plus className="w-4 h-4" />
+            <span>Record Expense</span>
+          </button>
+        )}
       </div>
 
       {/* Missing setup notice if categories or accounts don't exist yet */}
-      {!isLoading && (activeExpenseCategories.length === 0 || activeAccounts.length === 0) && (
+      {canManageExpenses && !isLoading && (activeExpenseCategories.length === 0 || activeAccounts.length === 0) && (
         <div className="bg-amber-500/10 border border-amber-500/30 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
           <div className="text-amber-200 space-y-0.5">
             <strong className="block text-amber-300">Setup needed before recording expenses</strong>
@@ -638,7 +642,10 @@ export const ExpensesScreen: React.FC<ExpensesScreenProps> = ({ onNavigate }) =>
               onClick={() => onNavigate('categories')}
               className="text-[11px] text-sky-400 hover:text-sky-300 underline font-medium cursor-pointer block"
             >
-              Manage church expense categories &rarr;
+              {canManageExpenses
+                ? 'Manage church expense categories'
+                : 'View categories & accounts'}{' '}
+              &rarr;
             </button>
           ) : (
             <span className="text-[11px] text-slate-500 font-mono block">
@@ -820,7 +827,7 @@ export const ExpensesScreen: React.FC<ExpensesScreenProps> = ({ onNavigate }) =>
                           <Eye className="w-3.5 h-3.5" />
                         </button>
 
-                        {!isDeleted && (
+                        {canManageExpenses && !isDeleted && (
                           <>
                             <button
                               type="button"
@@ -1187,7 +1194,7 @@ export const ExpensesScreen: React.FC<ExpensesScreenProps> = ({ onNavigate }) =>
                 Close
               </button>
 
-              {!selectedExpense.deleted_at && (
+              {canManageExpenses && !selectedExpense.deleted_at && (
                 <div className="flex items-center gap-2">
                   <button
                     type="button"

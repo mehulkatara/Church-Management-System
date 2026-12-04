@@ -24,7 +24,7 @@ interface StaffAssignmentItem {
   id: string;
   church_id: string;
   user_id: string;
-  role: 'accountant' | 'collector';
+  role: 'accountant' | 'analytics' | 'collector';
   status: 'approved' | 'suspended';
   granted_at: string;
   granted_by: string | null;
@@ -60,7 +60,7 @@ export const StaffManagementScreen: React.FC = () => {
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [selectionSource, setSelectionSource] = useState<'member' | 'profile'>('member');
   const [selectedCandidate, setSelectedCandidate] = useState<StaffCandidateOption | null>(null);
-  const [selectedRole, setSelectedRole] = useState<'accountant' | 'collector'>('collector');
+  const [selectedRole, setSelectedRole] = useState<'accountant' | 'analytics' | 'collector'>('collector');
   const [notes, setNotes] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [togglingId, setTogglingId] = useState<string | null>(null);
@@ -69,6 +69,8 @@ export const StaffManagementScreen: React.FC = () => {
   const isAdminOrPlatform = isPlatformAdmin;
   const isAccountantOnly = !isAdminOrPlatform && activeRole === 'accountant';
   const assignableRoles = getAssignableStaffRoles(activeRole, isPlatformAdmin);
+  const canViewStaff =
+    isPlatformAdmin || activeRole === 'accountant' || activeRole === 'analytics';
   const canManageStaff = checkRolePermission(
     isPlatformAdmin ? 'platform_admin' : activeRole,
     'assign_collector_role'
@@ -145,9 +147,12 @@ export const StaffManagementScreen: React.FC = () => {
       }
 
       const collectorStatusMap = new Map<string, 'approved' | 'suspended'>();
+      const analyticsStatusMap = new Map<string, 'approved' | 'suspended'>();
       for (const item of loadedAssignments) {
         if (item.role === 'collector') {
           collectorStatusMap.set(item.user_id, item.status);
+        } else if (item.role === 'analytics') {
+          analyticsStatusMap.set(item.user_id, item.status);
         }
       }
 
@@ -162,6 +167,7 @@ export const StaffManagementScreen: React.FC = () => {
           village_name: 'Tambaram',
           membership_status: 'active',
           collector_status: collectorStatusMap.get('u-member-002') || null,
+          analytics_status: analyticsStatusMap.get('u-member-002') || null,
         },
         {
           user_id: 'u-member-004',
@@ -173,6 +179,7 @@ export const StaffManagementScreen: React.FC = () => {
           village_name: 'Kallakurichi',
           membership_status: 'active',
           collector_status: collectorStatusMap.get('u-member-004') || null,
+          analytics_status: analyticsStatusMap.get('u-member-004') || null,
         },
         {
           user_id: 'u-member-005',
@@ -184,6 +191,7 @@ export const StaffManagementScreen: React.FC = () => {
           village_name: 'Guindy',
           membership_status: 'active',
           collector_status: collectorStatusMap.get('u-member-005') || null,
+          analytics_status: analyticsStatusMap.get('u-member-005') || null,
         },
       ];
 
@@ -199,6 +207,7 @@ export const StaffManagementScreen: React.FC = () => {
               village_name: null,
               membership_status: null,
               collector_status: null,
+              analytics_status: analyticsStatusMap.get('u-accountant-001') || null,
             },
             ...sampleEligibleMembers,
           ]
@@ -230,7 +239,7 @@ export const StaffManagementScreen: React.FC = () => {
             .from('church_access')
             .select('*, profile:profiles(*)')
             .eq('church_id', activeChurch.id)
-            .in('role', ['accountant', 'collector']);
+            .in('role', ['accountant', 'analytics', 'collector']);
 
           if (fallbackAssignments) {
             setAssignments(
@@ -238,7 +247,7 @@ export const StaffManagementScreen: React.FC = () => {
                 id: String(row.id),
                 church_id: String(row.church_id),
                 user_id: String(row.user_id),
-                role: row.role as 'accountant' | 'collector',
+                role: row.role as 'accountant' | 'analytics' | 'collector',
                 status: row.status as 'approved' | 'suspended',
                 granted_at: String(row.granted_at || ''),
                 granted_by: row.granted_by ? String(row.granted_by) : null,
@@ -299,9 +308,10 @@ export const StaffManagementScreen: React.FC = () => {
   }, [activeChurch, activeRole, isPlatformAdmin]);
 
   const openAssignModal = () => {
+    if (!canManageStaff) return;
     setErrorMsg(null);
     setSelectedCandidate(null);
-    setSelectedRole('collector');
+    setSelectedRole(assignableRoles[0] || 'collector');
     setSelectionSource('member');
     setNotes('');
     setIsModalOpen(true);
@@ -309,12 +319,12 @@ export const StaffManagementScreen: React.FC = () => {
 
   const handleCreateAssignment = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!activeChurch || !selectedCandidate) return;
+    if (!activeChurch || !selectedCandidate || !canManageStaff) return;
 
     const selectedUserId = selectedCandidate.user_id;
-    const effectiveRole: 'accountant' | 'collector' = isAccountantOnly
-      ? 'collector'
-      : selectedRole;
+    const effectiveRole: 'accountant' | 'analytics' | 'collector' = assignableRoles.includes(selectedRole)
+      ? selectedRole
+      : assignableRoles[0] || 'collector';
 
     setIsSubmitting(true);
     setErrorMsg(null);
@@ -442,13 +452,13 @@ export const StaffManagementScreen: React.FC = () => {
     }
   };
 
-  if (!canManageStaff) {
+  if (!canViewStaff) {
     return (
       <div className="max-w-xl mx-auto bg-slate-900 border border-slate-800 rounded-2xl p-6 text-center space-y-2">
         <Lock className="w-8 h-8 text-amber-400 mx-auto" />
-        <h2 className="text-sm font-semibold text-white">Staff Access Management Restricted</h2>
+        <h2 className="text-sm font-semibold text-white">Staff Access Directory Restricted</h2>
         <p className="text-xs text-slate-400">
-          Only Platform Admins and Accountants can manage church staff and collector access.
+          Only Platform Admins, Accountants, and Analytics users (view-only) can view church staff access.
         </p>
       </div>
     );
@@ -460,31 +470,58 @@ export const StaffManagementScreen: React.FC = () => {
         <div>
           <h1 className="text-xl font-bold text-white tracking-tight flex items-center gap-2">
             <UserCog className="w-5 h-5 text-sky-400" />
-            <span>{isAccountantOnly ? 'Staff Access & Collector Assignment' : 'Staff Roles & Permissions'}</span>
+            <span>
+              {!canManageStaff
+                ? 'Staff Roles & Permissions (View-Only)'
+                : isAccountantOnly
+                ? 'Staff Access & Role Assignment'
+                : 'Staff Roles & Permissions'}
+            </span>
           </h1>
           <p className="text-xs text-slate-400">
-            {isAccountantOnly ? (
+            {!canManageStaff ? (
               <>
-                Assign and manage <strong className="text-slate-200">Collector</strong> access from
-                active church members in <strong className="text-slate-200">{activeChurch?.name}</strong>
+                View assigned church staff and access statuses for{' '}
+                <strong className="text-slate-200">{activeChurch?.name}</strong>
+              </>
+            ) : isAccountantOnly ? (
+              <>
+                Assign and manage <strong className="text-slate-200">Collector</strong> and{' '}
+                <strong className="text-slate-200">Analytics</strong> access from active church
+                members in <strong className="text-slate-200">{activeChurch?.name}</strong>
               </>
             ) : (
               <>
-                Staff role and collector access management for{' '}
+                Staff role and access management for{' '}
                 <strong className="text-slate-200">{activeChurch?.name}</strong>
               </>
             )}
           </p>
         </div>
 
-        <button
-          onClick={openAssignModal}
-          className="bg-sky-600 hover:bg-sky-500 text-white font-semibold text-xs py-2.5 px-4 rounded-xl flex items-center gap-2 transition-colors shadow-lg shadow-sky-600/20 cursor-pointer shrink-0"
-        >
-          <Plus className="w-4 h-4" />
-          <span>{isAccountantOnly ? 'Assign Collector' : 'Assign Staff Role'}</span>
-        </button>
+        {canManageStaff && (
+          <button
+            onClick={openAssignModal}
+            className="bg-sky-600 hover:bg-sky-500 text-white font-semibold text-xs py-2.5 px-4 rounded-xl flex items-center gap-2 transition-colors shadow-lg shadow-sky-600/20 cursor-pointer shrink-0"
+          >
+            <Plus className="w-4 h-4" />
+            <span>Assign Staff Role</span>
+          </button>
+        )}
       </div>
+
+      {/* Role Scope Info Card for View-Only Analytics */}
+      {!canManageStaff && (
+        <div className="bg-indigo-950/30 border border-indigo-500/20 rounded-2xl p-4 text-xs text-slate-300 flex items-start gap-2.5">
+          <Lock className="w-4 h-4 text-indigo-400 shrink-0 mt-0.5" />
+          <div className="space-y-0.5">
+            <strong className="text-white block">View-Only Staff Directory (Analytics Role)</strong>
+            <span className="text-[11px] text-slate-400">
+              Only Platform Admins and Accountants can assign, suspend, or restore staff roles.
+            </span>
+          </div>
+        </div>
+      )}
 
       {/* Role Scope Info Card for Accountants */}
       {isAccountantOnly && (
@@ -492,11 +529,13 @@ export const StaffManagementScreen: React.FC = () => {
           <div className="flex items-start gap-2.5">
             <Shield className="w-4 h-4 text-sky-400 shrink-0 mt-0.5" />
             <div className="space-y-0.5">
-              <strong className="text-white block">Accountant Collector Authority</strong>
+              <strong className="text-white block">Accountant Staff Authority</strong>
               <span className="text-[11px] text-slate-400">
                 You can promote any active, verified member of {activeChurch?.name} to{' '}
-                <strong className="text-sky-300">Collector</strong> (allows recording donations) and
-                suspend or restore Collector access. Accountant roles remain managed by Platform Admins.
+                <strong className="text-sky-300">Collector</strong> (records donations) or{' '}
+                <strong className="text-indigo-300">Analytics</strong> (read-only accountant view
+                with report exports) and suspend or restore their access. Accountant roles remain
+                managed by Platform Admins.
               </span>
             </div>
           </div>
@@ -531,19 +570,19 @@ export const StaffManagementScreen: React.FC = () => {
                 <th className="py-3 px-4">Role</th>
                 <th className="py-3 px-4">Notes</th>
                 <th className="py-3 px-4 text-center">Access Status</th>
-                <th className="py-3 px-4 text-right">Actions</th>
+                {canManageStaff && <th className="py-3 px-4 text-right">Actions</th>}
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-800/60 text-slate-300">
               {isLoading ? (
                 <tr>
-                  <td colSpan={6} className="py-8 text-center text-slate-500">
+                  <td colSpan={canManageStaff ? 6 : 5} className="py-8 text-center text-slate-500">
                     Loading staff assignments...
                   </td>
                 </tr>
               ) : assignments.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="py-8 text-center text-slate-500">
+                  <td colSpan={canManageStaff ? 6 : 5} className="py-8 text-center text-slate-500">
                     No staff roles assigned yet for {activeChurch?.name}.
                   </td>
                 </tr>
@@ -579,6 +618,8 @@ export const StaffManagementScreen: React.FC = () => {
                           className={`px-2 py-0.5 rounded text-[10px] uppercase font-mono font-semibold border ${
                             item.role === 'accountant'
                               ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+                              : item.role === 'analytics'
+                              ? 'bg-indigo-500/15 text-indigo-300 border-indigo-500/30'
                               : 'bg-sky-500/15 text-sky-300 border-sky-500/30'
                           }`}
                         >
@@ -599,27 +640,29 @@ export const StaffManagementScreen: React.FC = () => {
                           {item.status.toUpperCase()}
                         </span>
                       </td>
-                      <td className="py-3 px-4 text-right">
-                        {canToggle ? (
-                          <button
-                            onClick={() => handleToggleSuspension(item)}
-                            disabled={togglingId === item.id}
-                            className={`text-xs underline font-medium cursor-pointer disabled:opacity-50 ${
-                              item.status === 'approved'
-                                ? 'text-amber-400 hover:text-amber-300'
-                                : 'text-emerald-400 hover:text-emerald-300'
-                            }`}
-                          >
-                            {togglingId === item.id
-                              ? 'Updating...'
-                              : item.status === 'approved'
-                              ? 'Suspend Access'
-                              : 'Restore Access'}
-                          </button>
-                        ) : (
-                          <span className="text-[11px] text-slate-500">Platform Admin managed</span>
-                        )}
-                      </td>
+                      {canManageStaff && (
+                        <td className="py-3 px-4 text-right">
+                          {canToggle ? (
+                            <button
+                              onClick={() => handleToggleSuspension(item)}
+                              disabled={togglingId === item.id}
+                              className={`text-xs underline font-medium cursor-pointer disabled:opacity-50 ${
+                                item.status === 'approved'
+                                  ? 'text-amber-400 hover:text-amber-300'
+                                  : 'text-emerald-400 hover:text-emerald-300'
+                              }`}
+                            >
+                              {togglingId === item.id
+                                ? 'Updating...'
+                                : item.status === 'approved'
+                                ? 'Suspend Access'
+                                : 'Restore Access'}
+                            </button>
+                          ) : (
+                            <span className="text-[11px] text-slate-500">Platform Admin managed</span>
+                          )}
+                        </td>
+                      )}
                     </tr>
                   );
                 })
@@ -630,13 +673,13 @@ export const StaffManagementScreen: React.FC = () => {
       </div>
 
       {/* Assign Modal */}
-      {isModalOpen && (
+      {isModalOpen && canManageStaff && (
         <Modal
           isOpen={isModalOpen}
           onClose={() => setIsModalOpen(false)}
           title={
             isAccountantOnly
-              ? 'Assign Collector from Church Members'
+              ? 'Assign Staff Role from Church Members'
               : 'Assign Church Staff Role'
           }
           maxWidth="md"
@@ -732,7 +775,7 @@ export const StaffManagementScreen: React.FC = () => {
                   <p className="text-[11px] text-amber-300 bg-amber-500/10 border border-amber-500/20 rounded-xl p-2.5">
                     No active linked church members found yet. Members must sign in with Google and
                     be approved under <strong>Access Approvals</strong> before they can be assigned
-                    as a Collector.
+                    a Collector or Analytics role.
                   </p>
                 )}
             </div>
@@ -743,26 +786,31 @@ export const StaffManagementScreen: React.FC = () => {
               </label>
               <select
                 id="assign-role-select"
-                value={isAccountantOnly ? 'collector' : selectedRole}
+                value={selectedRole}
                 onChange={(e) =>
-                  setSelectedRole(e.target.value as 'accountant' | 'collector')
+                  setSelectedRole(e.target.value as 'accountant' | 'analytics' | 'collector')
                 }
-                disabled={isAccountantOnly}
+                disabled={assignableRoles.length <= 1}
                 required
                 className="w-full bg-slate-950 border border-slate-700 disabled:opacity-80 rounded-xl px-3 py-2.5 text-white focus:outline-none focus:border-sky-500"
               >
                 {assignableRoles.includes('collector') && (
                   <option value="collector">Collector (Records donations only)</option>
                 )}
+                {assignableRoles.includes('analytics') && (
+                  <option value="analytics">
+                    Analytics (Read-only accountant view &amp; report exports)
+                  </option>
+                )}
                 {assignableRoles.includes('accountant') && (
                   <option value="accountant">
-                    Accountant (Maintains members, approvals, collectors, reports)
+                    Accountant (Maintains members, approvals, staff, reports)
                   </option>
                 )}
               </select>
               {isAccountantOnly && (
                 <p className="text-[10px] text-slate-500 mt-1">
-                  Accountants can assign the Collector role to active members of their church.
+                  Accountants can assign Collector or Analytics roles to active members of their church.
                 </p>
               )}
             </div>
@@ -776,7 +824,7 @@ export const StaffManagementScreen: React.FC = () => {
                 type="text"
                 value={notes}
                 onChange={(e) => setNotes(e.target.value)}
-                placeholder="e.g. Zone 2 Sunday collector"
+                placeholder="e.g. Finance committee viewer or Zone 2 collector"
                 className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3.5 py-2 text-white focus:outline-none focus:border-sky-500"
               />
             </div>
@@ -794,11 +842,7 @@ export const StaffManagementScreen: React.FC = () => {
                 disabled={isSubmitting || !selectedCandidate}
                 className="px-4 py-2 bg-sky-600 hover:bg-sky-500 disabled:opacity-50 text-white font-semibold rounded-xl transition-colors cursor-pointer"
               >
-                {isSubmitting
-                  ? 'Assigning...'
-                  : isAccountantOnly
-                  ? 'Assign Collector'
-                  : 'Grant Role'}
+                {isSubmitting ? 'Assigning...' : 'Grant Role'}
               </button>
             </div>
           </form>

@@ -65,8 +65,16 @@ const MainAppContent: React.FC<{
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const [isEditingProfile, setIsEditingProfile] = useState(false);
 
-  const canViewLeaderboard =
+  const canAccessAccountantView =
+    isPlatformAdmin || activeRole === 'accountant' || activeRole === 'analytics';
+
+  const canAccessStaffScreens =
+    canAccessAccountantView || activeRole === 'collector';
+
+  const canRecordDonation =
     isPlatformAdmin || activeRole === 'accountant' || activeRole === 'collector';
+
+  const canViewLeaderboard = canAccessStaffScreens;
 
   const canAccessChurchSettings = isPlatformAdmin;
 
@@ -77,7 +85,37 @@ const MainAppContent: React.FC<{
   }, [canViewLeaderboard, currentScreen]);
 
   useEffect(() => {
-    if (!canAccessChurchSettings && currentScreen === 'settings') {
+    if (!canRecordDonation && currentScreen === 'record_donation') {
+      setCurrentScreen('dashboard');
+    }
+  }, [canRecordDonation, currentScreen]);
+
+  useEffect(() => {
+    if (
+      !canAccessAccountantView &&
+      (currentScreen === 'expenses' ||
+        currentScreen === 'approvals' ||
+        currentScreen === 'categories' ||
+        currentScreen === 'audit' ||
+        currentScreen === 'staff')
+    ) {
+      setCurrentScreen('dashboard');
+    }
+  }, [canAccessAccountantView, currentScreen]);
+
+  useEffect(() => {
+    if (
+      !canAccessStaffScreens &&
+      (currentScreen === 'donations' ||
+        currentScreen === 'members' ||
+        currentScreen === 'notifications')
+    ) {
+      setCurrentScreen('dashboard');
+    }
+  }, [canAccessStaffScreens, currentScreen]);
+
+  useEffect(() => {
+    if (!canAccessChurchSettings && (currentScreen === 'settings' || currentScreen === 'churches')) {
       setCurrentScreen('dashboard');
     }
   }, [canAccessChurchSettings, currentScreen]);
@@ -187,18 +225,22 @@ const MainAppContent: React.FC<{
               className="bg-slate-900 border border-slate-700 text-amber-200 rounded-lg px-2.5 py-1 text-xs focus:outline-none focus:border-amber-400"
             >
               <option value="dashboard">Dashboard</option>
-              <option value="record_donation">Record Donation</option>
-              <option value="donations">Donation Registry</option>
-              <option value="expenses">Church Expenses</option>
-              <option value="members">Member Directory</option>
-              <option value="approvals">Access Approvals (Side-by-Side)</option>
-              <option value="categories">Categories &amp; Accounts</option>
+              {canRecordDonation && <option value="record_donation">Record Donation</option>}
+              {canAccessStaffScreens && <option value="donations">Donation Registry</option>}
+              {canAccessAccountantView && <option value="expenses">Church Expenses</option>}
+              {canAccessStaffScreens && <option value="members">Member Directory</option>}
+              {canAccessAccountantView && (
+                <option value="approvals">Access Approvals (Side-by-Side)</option>
+              )}
+              {canAccessAccountantView && (
+                <option value="categories">Categories &amp; Accounts</option>
+              )}
               <option value="reports">Financial Reports</option>
               {canViewLeaderboard && <option value="leaderboard">Leaderboard</option>}
-              <option value="notifications">SMS Confirmations</option>
-              <option value="audit">Audit History</option>
-              <option value="churches">Churches</option>
-              <option value="staff">Staff Management</option>
+              {canAccessStaffScreens && <option value="notifications">SMS Confirmations</option>}
+              {canAccessAccountantView && <option value="audit">Audit History</option>}
+              {isPlatformAdmin && <option value="churches">Churches</option>}
+              {canAccessAccountantView && <option value="staff">Staff Management</option>}
               <option value="profile">My Profile</option>
               {canAccessChurchSettings && <option value="settings">Settings</option>}
             </select>

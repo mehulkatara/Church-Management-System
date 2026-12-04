@@ -94,6 +94,7 @@ export const AccessApprovalsScreen: React.FC = () => {
   const { activeChurch, activeRole, isPlatformAdmin, refreshUserData, refreshPendingApprovals } =
     useAuth();
   const canReviewApprovals = isPlatformAdmin || activeRole === 'accountant';
+  const canViewApprovals = canReviewApprovals || activeRole === 'analytics';
 
   const [requests, setRequests] = useState<AccessRequest[]>([]);
   const [members, setMembers] = useState<Member[]>([]);
@@ -250,14 +251,14 @@ export const AccessApprovalsScreen: React.FC = () => {
   };
 
   useEffect(() => {
-    if (!canReviewApprovals) {
+    if (!canViewApprovals) {
       setRequests([]);
       setMembers([]);
       setIsLoading(false);
       return;
     }
     void fetchRequestsAndMembers();
-  }, [activeChurch, canReviewApprovals]);
+  }, [activeChurch, canViewApprovals]);
 
   const selectedExistingMember = useMemo(
     () => members.find((m) => m.id === chosenMemberId) || null,
@@ -279,6 +280,7 @@ export const AccessApprovalsScreen: React.FC = () => {
   );
 
   const openApproveModal = (req: AccessRequest) => {
+    if (!canReviewApprovals) return;
     setSelectedRequest(req);
     setApprovalMode('link_existing');
     setChosenMemberId('');
@@ -608,15 +610,15 @@ export const AccessApprovalsScreen: React.FC = () => {
   const displayedMemberMatches = memberSearchResult.matches.slice(0, 100);
   const hasMoreMemberMatches = memberSearchResult.matches.length > 100;
 
-  if (!canReviewApprovals) {
+  if (!canViewApprovals) {
     return (
       <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 text-xs text-slate-300 space-y-2">
         <div className="flex items-center gap-2 text-amber-400 font-semibold text-sm">
           <AlertCircle className="w-4 h-4 shrink-0" />
-          <span>Accountant or Platform Admin Access Required</span>
+          <span>Authorized Queue Access Required</span>
         </div>
         <p className="text-slate-400">
-          Member access approvals are restricted to Church Accountants and Platform Admins.
+          Member access approvals are restricted to Church Accountants, Analytics users (view-only), and Platform Admins.
         </p>
       </div>
     );
@@ -691,11 +693,15 @@ export const AccessApprovalsScreen: React.FC = () => {
       <div className="bg-sky-950/30 border border-sky-500/20 rounded-2xl p-4 text-xs text-slate-300 flex items-start gap-3">
         <ShieldCheck className="w-5 h-5 text-sky-400 shrink-0 mt-0.5" />
         <div className="space-y-1">
-          <strong className="text-white block font-semibold">Accountant Verification Protocol</strong>
+          <strong className="text-white block font-semibold">
+            {canReviewApprovals
+              ? 'Accountant Verification Protocol'
+              : 'Accountant Verification Protocol (View-Only)'}
+          </strong>
           <p className="text-slate-400 text-[11px] leading-relaxed">
-            Google authentication alone never grants access to church financial records. Review each
-            applicant step by step—search and select an existing church member or create a new one,
-            then confirm each field individually before approving access.
+            {canReviewApprovals
+              ? 'Google authentication alone never grants access to church financial records. Review each applicant step by step—search and select an existing church member or create a new one, then confirm each field individually before approving access.'
+              : 'You have view-only access to monitor onboarding requests and verification history. Only Church Accountants and Platform Admins can approve, return, or reject requests.'}
           </p>
         </div>
       </div>
@@ -741,35 +747,41 @@ export const AccessApprovalsScreen: React.FC = () => {
               </div>
 
               {req.status === 'pending' ? (
-                <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-800">
-                  <button
-                    type="button"
-                    onClick={() => openApproveModal(req)}
-                    className="flex-1 min-h-[44px] px-3 py-2 bg-emerald-600 hover:bg-emerald-500 text-white font-semibold rounded-xl transition-colors cursor-pointer text-xs whitespace-nowrap"
-                  >
-                    Review &amp; Map
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setReturnTargetRequest(req);
-                      setIsReturnModalOpen(true);
-                    }}
-                    className="min-h-[44px] px-3 py-2 bg-slate-800 hover:bg-orange-950/60 text-orange-400 rounded-xl transition-colors cursor-pointer text-xs"
-                  >
-                    Return
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setRejectTargetRequest(req);
-                      setIsRejectModalOpen(true);
-                    }}
-                    className="min-h-[44px] px-3 py-2 bg-slate-800 hover:bg-red-950/60 text-red-400 rounded-xl transition-colors cursor-pointer text-xs"
-                  >
-                    Reject
-                  </button>
-                </div>
+                canReviewApprovals ? (
+                  <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-800">
+                    <button
+                      type="button"
+                      onClick={() => openApproveModal(req)}
+                      className="flex-1 min-h-[44px] px-3 py-2 bg-emerald-600 hover:bg-emerald-500 text-white font-semibold rounded-xl transition-colors cursor-pointer text-xs whitespace-nowrap"
+                    >
+                      Review &amp; Map
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setReturnTargetRequest(req);
+                        setIsReturnModalOpen(true);
+                      }}
+                      className="min-h-[44px] px-3 py-2 bg-slate-800 hover:bg-orange-950/60 text-orange-400 rounded-xl transition-colors cursor-pointer text-xs"
+                    >
+                      Return
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setRejectTargetRequest(req);
+                        setIsRejectModalOpen(true);
+                      }}
+                      className="min-h-[44px] px-3 py-2 bg-slate-800 hover:bg-red-950/60 text-red-400 rounded-xl transition-colors cursor-pointer text-xs"
+                    >
+                      Reject
+                    </button>
+                  </div>
+                ) : (
+                  <div className="text-[11px] font-mono text-slate-400 pt-2 border-t border-slate-800">
+                    Pending review (View-only)
+                  </div>
+                )
               ) : (
                 <div className="text-[11px] font-mono text-slate-400 pt-2 border-t border-slate-800">
                   {req.decision_reason
@@ -852,7 +864,7 @@ export const AccessApprovalsScreen: React.FC = () => {
                       </span>
                     </td>
                     <td className="py-3 px-4 text-right space-x-2">
-                      {req.status === 'pending' && (
+                      {req.status === 'pending' && canReviewApprovals && (
                         <>
                           <button
                             type="button"
@@ -883,6 +895,11 @@ export const AccessApprovalsScreen: React.FC = () => {
                             Reject
                           </button>
                         </>
+                      )}
+                      {req.status === 'pending' && !canReviewApprovals && (
+                        <span className="text-slate-500 text-[11px] font-mono">
+                          Pending review (View-only)
+                        </span>
                       )}
                       {req.status !== 'pending' && (
                         <div className="text-slate-500 text-[11px] font-mono">

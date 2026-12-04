@@ -12,7 +12,7 @@ import {
   validateReceivingAccountInput,
 } from '../../lib/domain-logic';
 import { Modal } from '../common/Modals';
-import { FolderTree, Plus, Landmark, Wallet, AlertCircle, Pencil } from 'lucide-react';
+import { FolderTree, Plus, Landmark, Wallet, AlertCircle, Pencil, Lock } from 'lucide-react';
 
 function isMissingRpcError(err: unknown): boolean {
   if (!err || typeof err !== 'object') return false;
@@ -35,7 +35,8 @@ function isPreviewModeSession(): boolean {
 }
 
 export const CategoriesScreen: React.FC = () => {
-  const { activeChurch } = useAuth();
+  const { activeChurch, activeRole, isPlatformAdmin } = useAuth();
+  const canManageCategories = isPlatformAdmin || activeRole === 'accountant';
 
   const [categories, setCategories] = useState<DonationCategory[]>([]);
   const [expenseCategories, setExpenseCategories] = useState<ExpenseCategory[]>([]);
@@ -166,6 +167,7 @@ export const CategoriesScreen: React.FC = () => {
 
   const handleCreateCategory = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!canManageCategories) return;
     if (!activeChurch) {
       setErrorMsg('No active church is selected.');
       return;
@@ -220,6 +222,7 @@ export const CategoriesScreen: React.FC = () => {
 
   const handleCreateExpenseCategory = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!canManageCategories) return;
     if (!activeChurch) {
       setErrorMsg('No active church is selected.');
       return;
@@ -280,6 +283,7 @@ export const CategoriesScreen: React.FC = () => {
   };
 
   const openAddAccountModal = () => {
+    if (!canManageCategories) return;
     setErrorMsg(null);
     setEditingAccount(null);
     setAccName('');
@@ -290,6 +294,7 @@ export const CategoriesScreen: React.FC = () => {
   };
 
   const openEditAccountModal = (account: ReceivingAccount) => {
+    if (!canManageCategories) return;
     setErrorMsg(null);
     setEditingAccount(account);
     setAccName(account.account_name);
@@ -301,6 +306,7 @@ export const CategoriesScreen: React.FC = () => {
 
   const handleSaveAccount = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!canManageCategories) return;
     if (!activeChurch) {
       setErrorMsg('No active church is selected. Please select a church and try again.');
       return;
@@ -435,6 +441,7 @@ export const CategoriesScreen: React.FC = () => {
   };
 
   const toggleCategoryStatus = async (category: DonationCategory) => {
+    if (!canManageCategories) return;
     setPageError(null);
     if (isPreview) {
       setCategories((prev) =>
@@ -458,6 +465,7 @@ export const CategoriesScreen: React.FC = () => {
   };
 
   const toggleExpenseCategoryStatus = async (category: ExpenseCategory) => {
+    if (!canManageCategories) return;
     setPageError(null);
     if (isPreview) {
       setExpenseCategories((prev) =>
@@ -481,6 +489,7 @@ export const CategoriesScreen: React.FC = () => {
   };
 
   const toggleAccountStatus = async (account: ReceivingAccount) => {
+    if (!canManageCategories) return;
     setPageError(null);
     const nextActive = !account.is_active;
     if (isPreview) {
@@ -529,6 +538,18 @@ export const CategoriesScreen: React.FC = () => {
 
   return (
     <div className="space-y-8">
+      {!canManageCategories && (
+        <div className="bg-indigo-950/30 border border-indigo-500/20 rounded-2xl p-4 text-xs text-slate-300 flex items-start gap-2.5">
+          <Lock className="w-4 h-4 text-indigo-400 shrink-0 mt-0.5" />
+          <div>
+            <strong className="text-white block">View-Only Categories &amp; Accounts</strong>
+            <span className="text-[11px] text-slate-400">
+              Only Platform Admins and Accountants can add, edit, or activate/deactivate categories and accounts.
+            </span>
+          </div>
+        </div>
+      )}
+
       {pageError && (
         <div className="flex items-start gap-2.5 bg-red-500/10 border border-red-500/30 text-red-300 text-xs p-3.5 rounded-xl">
           <AlertCircle className="w-4 h-4 shrink-0 text-red-400 mt-0.5" />
@@ -557,18 +578,20 @@ export const CategoriesScreen: React.FC = () => {
             </p>
           </div>
 
-          <button
-            type="button"
-            onClick={() => {
-              setErrorMsg(null);
-              setCatName('');
-              setIsCatModalOpen(true);
-            }}
-            className="bg-sky-600 hover:bg-sky-500 text-white font-semibold text-xs py-2 px-3.5 rounded-xl flex items-center gap-2 transition-colors cursor-pointer whitespace-nowrap self-start sm:self-auto"
-          >
-            <Plus className="w-4 h-4" />
-            <span>Add Donation Category</span>
-          </button>
+          {canManageCategories && (
+            <button
+              type="button"
+              onClick={() => {
+                setErrorMsg(null);
+                setCatName('');
+                setIsCatModalOpen(true);
+              }}
+              className="bg-sky-600 hover:bg-sky-500 text-white font-semibold text-xs py-2 px-3.5 rounded-xl flex items-center gap-2 transition-colors cursor-pointer whitespace-nowrap self-start sm:self-auto"
+            >
+              <Plus className="w-4 h-4" />
+              <span>Add Donation Category</span>
+            </button>
+          )}
         </div>
 
         <div className="bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden shadow-xl">
@@ -577,19 +600,19 @@ export const CategoriesScreen: React.FC = () => {
               <tr className="border-b border-slate-800 bg-slate-950/60 text-slate-400 font-medium">
                 <th className="py-2.5 px-4">Category Name</th>
                 <th className="py-2.5 px-4 text-center">Status</th>
-                <th className="py-2.5 px-4 text-right">Actions</th>
+                {canManageCategories && <th className="py-2.5 px-4 text-right">Actions</th>}
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-800/60 text-slate-300">
               {isLoading ? (
                 <tr>
-                  <td colSpan={3} className="py-6 text-center text-slate-500">
+                  <td colSpan={canManageCategories ? 3 : 2} className="py-6 text-center text-slate-500">
                     Loading donation categories...
                   </td>
                 </tr>
               ) : categories.length === 0 ? (
                 <tr>
-                  <td colSpan={3} className="py-6 text-center text-slate-500">
+                  <td colSpan={canManageCategories ? 3 : 2} className="py-6 text-center text-slate-500">
                     No donation categories created for this church yet.
                   </td>
                 </tr>
@@ -602,16 +625,18 @@ export const CategoriesScreen: React.FC = () => {
                         {c.is_active ? 'ACTIVE' : 'INACTIVE'}
                       </span>
                     </td>
-                    <td className="py-2.5 px-4 text-right">
-                      <button
-                        type="button"
-                        disabled={togglingId === c.id}
-                        onClick={() => toggleCategoryStatus(c)}
-                        className="text-xs text-sky-400 hover:text-sky-300 underline font-medium cursor-pointer disabled:opacity-50"
-                      >
-                        {togglingId === c.id ? 'Updating...' : c.is_active ? 'Deactivate' : 'Activate'}
-                      </button>
-                    </td>
+                    {canManageCategories && (
+                      <td className="py-2.5 px-4 text-right">
+                        <button
+                          type="button"
+                          disabled={togglingId === c.id}
+                          onClick={() => toggleCategoryStatus(c)}
+                          className="text-xs text-sky-400 hover:text-sky-300 underline font-medium cursor-pointer disabled:opacity-50"
+                        >
+                          {togglingId === c.id ? 'Updating...' : c.is_active ? 'Deactivate' : 'Activate'}
+                        </button>
+                      </td>
+                    )}
                   </tr>
                 ))
               )}
@@ -634,18 +659,20 @@ export const CategoriesScreen: React.FC = () => {
             </p>
           </div>
 
-          <button
-            type="button"
-            onClick={() => {
-              setErrorMsg(null);
-              setExpCatName('');
-              setIsExpCatModalOpen(true);
-            }}
-            className="bg-amber-600 hover:bg-amber-500 text-white font-semibold text-xs py-2 px-3.5 rounded-xl flex items-center gap-2 transition-colors cursor-pointer whitespace-nowrap self-start sm:self-auto"
-          >
-            <Plus className="w-4 h-4" />
-            <span>Add Expense Category</span>
-          </button>
+          {canManageCategories && (
+            <button
+              type="button"
+              onClick={() => {
+                setErrorMsg(null);
+                setExpCatName('');
+                setIsExpCatModalOpen(true);
+              }}
+              className="bg-amber-600 hover:bg-amber-500 text-white font-semibold text-xs py-2 px-3.5 rounded-xl flex items-center gap-2 transition-colors cursor-pointer whitespace-nowrap self-start sm:self-auto"
+            >
+              <Plus className="w-4 h-4" />
+              <span>Add Expense Category</span>
+            </button>
+          )}
         </div>
 
         <div className="bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden shadow-xl">
@@ -654,20 +681,20 @@ export const CategoriesScreen: React.FC = () => {
               <tr className="border-b border-slate-800 bg-slate-950/60 text-slate-400 font-medium">
                 <th className="py-2.5 px-4">Expense Category Name</th>
                 <th className="py-2.5 px-4 text-center">Status</th>
-                <th className="py-2.5 px-4 text-right">Actions</th>
+                {canManageCategories && <th className="py-2.5 px-4 text-right">Actions</th>}
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-800/60 text-slate-300">
               {isLoading ? (
                 <tr>
-                  <td colSpan={3} className="py-6 text-center text-slate-500">
+                  <td colSpan={canManageCategories ? 3 : 2} className="py-6 text-center text-slate-500">
                     Loading expense categories...
                   </td>
                 </tr>
               ) : expenseCategories.length === 0 ? (
                 <tr>
-                  <td colSpan={3} className="py-6 text-center text-slate-500">
-                    No expense categories defined for this church yet. Add your first expense category above.
+                  <td colSpan={canManageCategories ? 3 : 2} className="py-6 text-center text-slate-500">
+                    No expense categories defined for this church yet.
                   </td>
                 </tr>
               ) : (
@@ -679,16 +706,18 @@ export const CategoriesScreen: React.FC = () => {
                         {c.is_active ? 'ACTIVE' : 'INACTIVE'}
                       </span>
                     </td>
-                    <td className="py-2.5 px-4 text-right">
-                      <button
-                        type="button"
-                        disabled={togglingId === c.id}
-                        onClick={() => toggleExpenseCategoryStatus(c)}
-                        className="text-xs text-sky-400 hover:text-sky-300 underline font-medium cursor-pointer disabled:opacity-50"
-                      >
-                        {togglingId === c.id ? 'Updating...' : c.is_active ? 'Deactivate' : 'Activate'}
-                      </button>
-                    </td>
+                    {canManageCategories && (
+                      <td className="py-2.5 px-4 text-right">
+                        <button
+                          type="button"
+                          disabled={togglingId === c.id}
+                          onClick={() => toggleExpenseCategoryStatus(c)}
+                          className="text-xs text-sky-400 hover:text-sky-300 underline font-medium cursor-pointer disabled:opacity-50"
+                        >
+                          {togglingId === c.id ? 'Updating...' : c.is_active ? 'Deactivate' : 'Activate'}
+                        </button>
+                      </td>
+                    )}
                   </tr>
                 ))
               )}
@@ -711,14 +740,16 @@ export const CategoriesScreen: React.FC = () => {
             </p>
           </div>
 
-          <button
-            type="button"
-            onClick={openAddAccountModal}
-            className="bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-xs py-2 px-3.5 rounded-xl flex items-center gap-2 transition-colors cursor-pointer whitespace-nowrap self-start sm:self-auto"
-          >
-            <Plus className="w-4 h-4" />
-            <span>Add Account</span>
-          </button>
+          {canManageCategories && (
+            <button
+              type="button"
+              onClick={openAddAccountModal}
+              className="bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-xs py-2 px-3.5 rounded-xl flex items-center gap-2 transition-colors cursor-pointer whitespace-nowrap self-start sm:self-auto"
+            >
+              <Plus className="w-4 h-4" />
+              <span>Add Account</span>
+            </button>
+          )}
         </div>
 
         <div className="bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden shadow-xl">
@@ -729,19 +760,19 @@ export const CategoriesScreen: React.FC = () => {
                 <th className="py-2.5 px-4">Type</th>
                 <th className="py-2.5 px-4">Bank / Mask</th>
                 <th className="py-2.5 px-4 text-center">Status</th>
-                <th className="py-2.5 px-4 text-right">Actions</th>
+                {canManageCategories && <th className="py-2.5 px-4 text-right">Actions</th>}
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-800/60 text-slate-300">
               {isLoading ? (
                 <tr>
-                  <td colSpan={5} className="py-6 text-center text-slate-500">
+                  <td colSpan={canManageCategories ? 5 : 4} className="py-6 text-center text-slate-500">
                     Loading church accounts...
                   </td>
                 </tr>
               ) : accounts.length === 0 ? (
                 <tr>
-                  <td colSpan={5} className="py-6 text-center text-slate-500">
+                  <td colSpan={canManageCategories ? 5 : 4} className="py-6 text-center text-slate-500">
                     No cash or bank accounts configured for this church yet.
                   </td>
                 </tr>
@@ -758,27 +789,29 @@ export const CategoriesScreen: React.FC = () => {
                         {a.is_active ? 'ACTIVE' : 'INACTIVE'}
                       </span>
                     </td>
-                    <td className="py-2.5 px-4 text-right">
-                      <div className="inline-flex items-center gap-3">
-                        <button
-                          type="button"
-                          onClick={() => openEditAccountModal(a)}
-                          className="text-xs text-slate-300 hover:text-white inline-flex items-center gap-1 cursor-pointer"
-                          title="Edit Account"
-                        >
-                          <Pencil className="w-3 h-3" />
-                          <span>Edit</span>
-                        </button>
-                        <button
-                          type="button"
-                          disabled={togglingId === a.id}
-                          onClick={() => toggleAccountStatus(a)}
-                          className="text-xs text-sky-400 hover:text-sky-300 underline font-medium cursor-pointer disabled:opacity-50"
-                        >
-                          {togglingId === a.id ? 'Updating...' : a.is_active ? 'Deactivate' : 'Activate'}
-                        </button>
-                      </div>
-                    </td>
+                    {canManageCategories && (
+                      <td className="py-2.5 px-4 text-right">
+                        <div className="inline-flex items-center gap-3">
+                          <button
+                            type="button"
+                            onClick={() => openEditAccountModal(a)}
+                            className="text-xs text-slate-300 hover:text-white inline-flex items-center gap-1 cursor-pointer"
+                            title="Edit Account"
+                          >
+                            <Pencil className="w-3 h-3" />
+                            <span>Edit</span>
+                          </button>
+                          <button
+                            type="button"
+                            disabled={togglingId === a.id}
+                            onClick={() => toggleAccountStatus(a)}
+                            className="text-xs text-sky-400 hover:text-sky-300 underline font-medium cursor-pointer disabled:opacity-50"
+                          >
+                            {togglingId === a.id ? 'Updating...' : a.is_active ? 'Deactivate' : 'Activate'}
+                          </button>
+                        </div>
+                      </td>
+                    )}
                   </tr>
                 ))
               )}

@@ -96,6 +96,8 @@ export const MembersScreen: React.FC = () => {
   ).allowed;
 
   const canCreateMember = isPlatformAdmin || activeRole === 'accountant';
+  const canEditMemberBasic =
+    isPlatformAdmin || activeRole === 'accountant' || activeRole === 'collector';
   const canEditVillage =
     isPlatformAdmin || activeRole === 'accountant' || activeRole === 'collector';
   const canEditGender =
@@ -104,6 +106,7 @@ export const MembersScreen: React.FC = () => {
     isPlatformAdmin ? 'platform_admin' : activeRole,
     'manage_member_share_links'
   ).allowed;
+  const showActionsColumn = canEditMemberBasic || canManageShareLinks;
 
   const fetchMembers = async () => {
     if (!supabase || !activeChurch) return;
@@ -176,7 +179,7 @@ export const MembersScreen: React.FC = () => {
   // Handle Add Member Submit
   const handleAddMember = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!supabase || !activeChurch) return;
+    if (!supabase || !activeChurch || !canCreateMember) return;
 
     setFormError(null);
     setFieldErrors({});
@@ -240,7 +243,7 @@ export const MembersScreen: React.FC = () => {
   // Handle Edit Member Submit
   const handleEditMember = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!supabase || !selectedMember) return;
+    if (!supabase || !selectedMember || !canEditMemberBasic) return;
 
     setFormError(null);
     setFieldErrors({});
@@ -308,6 +311,7 @@ export const MembersScreen: React.FC = () => {
 
   // Open Edit Modal
   const openEditModal = (member: Member) => {
+    if (!canEditMemberBasic) return;
     setSelectedMember(member);
     setFullName(member.full_name);
     setContactPhone(formatIndianMobileInput(member.contact_phone));
@@ -333,6 +337,7 @@ export const MembersScreen: React.FC = () => {
 
   // Open Status Change Reason Modal (Platform Admin or Accountant)
   const openStatusChangeModal = (member: Member) => {
+    if (!canChangeMemberStatus) return;
     setStatusTargetMember(member);
     setStatusNewValue(member.membership_status === 'active' ? 'inactive' : 'active');
     setStatusError(null);
@@ -381,7 +386,7 @@ export const MembersScreen: React.FC = () => {
 
   // Single-Use Member Portal Link Handlers
   const openShareLinkModal = async (member: Member) => {
-    if (!activeChurch) return;
+    if (!activeChurch || !canManageShareLinks) return;
     setShareTargetMember(member);
     setLatestShareLink(null);
     setGeneratedPortalUrl(null);
@@ -583,6 +588,10 @@ export const MembersScreen: React.FC = () => {
               <span className="text-emerald-400">
                 Membership status toggles enabled (Platform Admin / Accountant)
               </span>
+            ) : activeRole === 'analytics' ? (
+              <span className="text-indigo-300">
+                View-only directory access (Analytics role)
+              </span>
             ) : (
               <span className="text-slate-400">
                 Membership status changes restricted to Platform Admins and Accountants
@@ -604,19 +613,19 @@ export const MembersScreen: React.FC = () => {
                 <th className="py-3 px-4">Village / City</th>
                 <th className="py-3 px-4">Gender</th>
                 <th className="py-3 px-4 text-center">Status</th>
-                <th className="py-3 px-4 text-right">Actions</th>
+                {showActionsColumn && <th className="py-3 px-4 text-right">Actions</th>}
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-800/60 text-slate-300">
               {isLoading ? (
                 <tr>
-                  <td colSpan={7} className="py-8 text-center text-slate-500">
+                  <td colSpan={showActionsColumn ? 7 : 6} className="py-8 text-center text-slate-500">
                     Loading member roster...
                   </td>
                 </tr>
               ) : filteredMembers.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="py-8 text-center text-slate-500">
+                  <td colSpan={showActionsColumn ? 7 : 6} className="py-8 text-center text-slate-500">
                     No members found matching current filters.
                   </td>
                 </tr>
@@ -682,27 +691,31 @@ export const MembersScreen: React.FC = () => {
                           )}
                         </div>
                       </td>
-                      <td className="py-3 px-4 text-right">
-                        <div className="inline-flex items-center justify-end gap-1.5">
-                          {canManageShareLinks && (
-                            <button
-                              type="button"
-                              onClick={() => openShareLinkModal(m)}
-                              className="px-2.5 py-1 rounded-lg bg-sky-500/10 hover:bg-sky-500/20 text-sky-300 border border-sky-500/30 transition-colors inline-flex items-center gap-1 whitespace-nowrap cursor-pointer"
-                            >
-                              <Link2 className="w-3 h-3" />
-                              <span>Share Link</span>
-                            </button>
-                          )}
-                          <button
-                            type="button"
-                            onClick={() => openEditModal(m)}
-                            className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white transition-colors cursor-pointer"
-                          >
-                            Edit
-                          </button>
-                        </div>
-                      </td>
+                      {showActionsColumn && (
+                        <td className="py-3 px-4 text-right">
+                          <div className="inline-flex items-center justify-end gap-1.5">
+                            {canManageShareLinks && (
+                              <button
+                                type="button"
+                                onClick={() => openShareLinkModal(m)}
+                                className="px-2.5 py-1 rounded-lg bg-sky-500/10 hover:bg-sky-500/20 text-sky-300 border border-sky-500/30 transition-colors inline-flex items-center gap-1 whitespace-nowrap cursor-pointer"
+                              >
+                                <Link2 className="w-3 h-3" />
+                                <span>Share Link</span>
+                              </button>
+                            )}
+                            {canEditMemberBasic && (
+                              <button
+                                type="button"
+                                onClick={() => openEditModal(m)}
+                                className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white transition-colors cursor-pointer"
+                              >
+                                Edit
+                              </button>
+                            )}
+                          </div>
+                        </td>
+                      )}
                     </tr>
                   );
                 })

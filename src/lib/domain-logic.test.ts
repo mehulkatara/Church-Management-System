@@ -535,19 +535,25 @@ test('Accountant can assign and toggle Collector access while role precedence el
   assert.equal(checkRolePermission('collector', 'assign_collector_role').allowed, false);
   assert.equal(checkRolePermission('member', 'assign_collector_role').allowed, false);
 
-  assert.deepEqual(getAssignableStaffRoles('accountant'), ['collector']);
-  assert.deepEqual(getAssignableStaffRoles('platform_admin', true), ['collector', 'accountant']);
+  assert.deepEqual(getAssignableStaffRoles('accountant'), ['collector', 'analytics']);
+  assert.deepEqual(getAssignableStaffRoles('platform_admin', true), ['collector', 'analytics', 'accountant']);
+  assert.deepEqual(getAssignableStaffRoles('analytics'), []);
   assert.deepEqual(getAssignableStaffRoles('collector'), []);
 
-  // Accountant can toggle collector status, NOT accountant status
+  // Accountant can toggle collector and analytics status, NOT accountant status
   assert.equal(canManageStaffAssignmentStatus('accountant', 'collector'), true);
+  assert.equal(canManageStaffAssignmentStatus('accountant', 'analytics'), true);
   assert.equal(canManageStaffAssignmentStatus('accountant', 'accountant'), false);
+  assert.equal(canManageStaffAssignmentStatus('analytics', 'collector'), false);
+  assert.equal(canManageStaffAssignmentStatus('analytics', 'analytics'), false);
   assert.equal(canManageStaffAssignmentStatus('platform_admin', 'accountant', true), true);
+  assert.equal(canManageStaffAssignmentStatus('platform_admin', 'analytics', true), true);
   assert.equal(canManageStaffAssignmentStatus('platform_admin', 'collector', true), true);
 
-  // When a church member is also assigned Collector, highest role resolves to collector
+  // When a church member is also assigned Analytics or Collector, highest role resolves cleanly
   assert.equal(getHighestChurchRole(['member', 'collector']), 'collector');
-  assert.equal(getHighestChurchRole(['collector', 'accountant', 'member']), 'accountant');
+  assert.equal(getHighestChurchRole(['member', 'collector', 'analytics']), 'analytics');
+  assert.equal(getHighestChurchRole(['collector', 'analytics', 'accountant', 'member']), 'accountant');
   assert.equal(getHighestChurchRole(['member']), 'member');
   assert.equal(getHighestChurchRole([]), 'none');
 });
@@ -1653,4 +1659,35 @@ test('filterPayeeSuggestions prioritizes prefix matches and detects new payee en
   const exactMatch = filterPayeeSuggestions(suggestions, '  tneb electricity  ');
   assert.deepEqual(exactMatch.matches, ['TNEB Electricity']);
   assert.equal(exactMatch.canAddNew, false);
+});
+
+test('Analytics role permits read-only viewing and report exports while strictly denying all mutations', () => {
+  // Permitted read-only / report export capabilities
+  assert.equal(checkRolePermission('analytics', 'view_all_church_donations').allowed, true);
+  assert.equal(checkRolePermission('analytics', 'view_own_donations_only').allowed, true);
+  assert.equal(checkRolePermission('analytics', 'generate_bulk_reports').allowed, true);
+
+  // Strictly denied write, edit, approval, staff management, share link, and settings actions
+  const deniedActions = [
+    'create_church',
+    'manage_staff_roles',
+    'configure_church_settings',
+    'assign_collector_role',
+    'create_member',
+    'edit_member_basic',
+    'change_member_status',
+    'edit_village_name',
+    'edit_gender',
+    'create_donation',
+    'edit_donation',
+    'cancel_donation',
+    'correct_receipt_number',
+    'approve_access_request',
+    'manage_member_share_links',
+  ] as const;
+
+  for (const action of deniedActions) {
+    const res = checkRolePermission('analytics', action);
+    assert.equal(res.allowed, false, `Expected analytics role to be denied action: ${action}`);
+  }
 });

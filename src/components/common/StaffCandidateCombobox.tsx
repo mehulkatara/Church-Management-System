@@ -94,6 +94,7 @@ export const StaffCandidateCombobox: React.FC<StaffCandidateComboboxProps> = ({
           village_name: null,
           membership_status: null,
           collector_status: null,
+          analytics_status: null,
         }));
       }
 
@@ -113,7 +114,7 @@ export const StaffCandidateCombobox: React.FC<StaffCandidateComboboxProps> = ({
       const memberIds = Array.from(new Set(links.map((l) => l.member_id)));
       const userIds = Array.from(new Set(links.map((l) => l.user_id)));
 
-      const [{ data: membersData }, { data: profilesData }, { data: collectorData }] =
+      const [{ data: membersData }, { data: profilesData }, { data: staffAccessData }] =
         await Promise.all([
           supabase
             .from('members')
@@ -127,9 +128,9 @@ export const StaffCandidateCombobox: React.FC<StaffCandidateComboboxProps> = ({
             .in('id', userIds),
           supabase
             .from('church_access')
-            .select('user_id, status')
+            .select('user_id, role, status')
             .eq('church_id', churchId)
-            .eq('role', 'collector')
+            .in('role', ['collector', 'analytics'])
             .in('user_id', userIds),
         ]);
 
@@ -151,11 +152,19 @@ export const StaffCandidateCombobox: React.FC<StaffCandidateComboboxProps> = ({
           phone: string | null;
         }>) || []).map((p) => [p.id, p])
       );
-      const collectorByUserId = new Map(
-        ((collectorData as Array<{ user_id: string; status: 'approved' | 'suspended' }>) || []).map(
-          (c) => [c.user_id, c.status]
-        )
-      );
+      const collectorByUserId = new Map<string, 'approved' | 'suspended'>();
+      const analyticsByUserId = new Map<string, 'approved' | 'suspended'>();
+      for (const row of ((staffAccessData as Array<{
+        user_id: string;
+        role: string;
+        status: 'approved' | 'suspended';
+      }>) || [])) {
+        if (row.role === 'collector') {
+          collectorByUserId.set(row.user_id, row.status);
+        } else if (row.role === 'analytics') {
+          analyticsByUserId.set(row.user_id, row.status);
+        }
+      }
 
       const merged: StaffCandidateOption[] = [];
       for (const link of links) {
@@ -172,6 +181,7 @@ export const StaffCandidateCombobox: React.FC<StaffCandidateComboboxProps> = ({
           village_name: mem.village_name,
           membership_status: mem.membership_status,
           collector_status: collectorByUserId.get(link.user_id) || null,
+          analytics_status: analyticsByUserId.get(link.user_id) || null,
         });
       }
 
@@ -427,6 +437,16 @@ export const StaffCandidateCombobox: React.FC<StaffCandidateComboboxProps> = ({
                   &middot; Suspended Collector
                 </span>
               )}
+              {selectedCandidate.analytics_status === 'approved' && (
+                <span className="text-[11px] text-indigo-400 shrink-0">
+                  &middot; Already Analytics
+                </span>
+              )}
+              {selectedCandidate.analytics_status === 'suspended' && (
+                <span className="text-[11px] text-amber-400 shrink-0">
+                  &middot; Suspended Analytics
+                </span>
+              )}
             </div>
             <p className="text-xs text-slate-400 flex items-center gap-1.5 truncate mt-0.5">
               {selectedCandidate.member_number && (
@@ -634,6 +654,16 @@ export const StaffCandidateCombobox: React.FC<StaffCandidateComboboxProps> = ({
                         {candidate.collector_status === 'suspended' && (
                           <span className="text-[11px] text-amber-400 shrink-0">
                             &middot; Suspended Collector
+                          </span>
+                        )}
+                        {candidate.analytics_status === 'approved' && (
+                          <span className="text-[11px] text-indigo-400 shrink-0">
+                            &middot; Already Analytics
+                          </span>
+                        )}
+                        {candidate.analytics_status === 'suspended' && (
+                          <span className="text-[11px] text-amber-400 shrink-0">
+                            &middot; Suspended Analytics
                           </span>
                         )}
                       </div>

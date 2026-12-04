@@ -160,12 +160,12 @@ CREATE TABLE IF NOT EXISTS public.platform_admins (
     created_by UUID REFERENCES auth.users(id)
 );
 
--- 4. CHURCH ACCESS (Church-specific roles: accountant, collector, member)
+-- 4. CHURCH ACCESS (Church-specific roles: accountant, analytics, collector, member)
 CREATE TABLE IF NOT EXISTS public.church_access (
     id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
     church_id UUID NOT NULL REFERENCES public.churches(id) ON DELETE CASCADE,
     user_id UUID NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
-    role TEXT NOT NULL CHECK (role IN ('accountant', 'collector', 'member')),
+    role TEXT NOT NULL CHECK (role IN ('accountant', 'analytics', 'collector', 'member')),
     status TEXT NOT NULL DEFAULT 'approved' CHECK (status IN ('approved', 'suspended')),
     granted_at TIMESTAMPTZ NOT NULL DEFAULT timezone('utc'::text, now()),
     granted_by UUID REFERENCES auth.users(id),
@@ -208,7 +208,7 @@ BEGIN
     END IF;
 
     ALTER TABLE public.church_access
-        ADD CONSTRAINT church_access_role_check CHECK (role IN ('accountant', 'collector', 'member'));
+        ADD CONSTRAINT church_access_role_check CHECK (role IN ('accountant', 'analytics', 'collector', 'member'));
 END $$;
 
 CREATE INDEX IF NOT EXISTS idx_church_access_user ON public.church_access(user_id);
@@ -885,9 +885,10 @@ AS $$
       AND status = 'approved'
     ORDER BY CASE role
         WHEN 'accountant' THEN 1
-        WHEN 'collector' THEN 2
-        WHEN 'member' THEN 3
-        ELSE 4
+        WHEN 'analytics' THEN 2
+        WHEN 'collector' THEN 3
+        WHEN 'member' THEN 4
+        ELSE 5
     END
     LIMIT 1;
 $$;
@@ -943,7 +944,7 @@ CREATE POLICY "Users can view their own church access assignments"
     USING (
         user_id = auth.uid()
         OR public.is_platform_admin(auth.uid())
-        OR public.get_auth_church_role(church_id, auth.uid()) = 'accountant'
+        OR public.get_auth_church_role(church_id, auth.uid()) IN ('accountant', 'analytics')
     );
 
 -- 5. MEMBERS RLS
@@ -952,7 +953,7 @@ CREATE POLICY "Staff can view members in their church"
     ON public.members FOR SELECT
     USING (
         public.is_platform_admin(auth.uid())
-        OR public.get_auth_church_role(church_id, auth.uid()) IN ('accountant', 'collector')
+        OR public.get_auth_church_role(church_id, auth.uid()) IN ('accountant', 'analytics', 'collector')
         OR id IN (SELECT member_id FROM public.member_account_links WHERE user_id = auth.uid() AND church_id = members.church_id)
     );
 
@@ -983,7 +984,7 @@ CREATE POLICY "Users and church staff can read member account links"
     USING (
         user_id = auth.uid()
         OR public.is_platform_admin(auth.uid())
-        OR public.get_auth_church_role(church_id, auth.uid()) = 'accountant'
+        OR public.get_auth_church_role(church_id, auth.uid()) IN ('accountant', 'analytics')
     );
 
 -- 7. ACCESS REQUESTS RLS
@@ -993,7 +994,7 @@ CREATE POLICY "Applicants can read own access requests"
     USING (
         user_id = auth.uid()
         OR public.is_platform_admin(auth.uid())
-        OR public.get_auth_church_role(church_id, auth.uid()) = 'accountant'
+        OR public.get_auth_church_role(church_id, auth.uid()) IN ('accountant', 'analytics')
     );
 
 DROP POLICY IF EXISTS "Applicants can update own draft or returned requests" ON public.access_requests;
@@ -1020,7 +1021,7 @@ CREATE POLICY "Church members and staff can view donation categories"
     ON public.donation_categories FOR SELECT
     USING (
         public.is_platform_admin(auth.uid())
-        OR public.get_auth_church_role(church_id, auth.uid()) IN ('accountant', 'collector', 'member')
+        OR public.get_auth_church_role(church_id, auth.uid()) IN ('accountant', 'analytics', 'collector', 'member')
     );
 
 DROP POLICY IF EXISTS "Church admins and accountants can manage donation categories" ON public.donation_categories;
@@ -1049,7 +1050,7 @@ CREATE POLICY "Church members and staff can view receiving accounts"
     ON public.receiving_accounts FOR SELECT
     USING (
         public.is_platform_admin(auth.uid())
-        OR public.get_auth_church_role(church_id, auth.uid()) IN ('accountant', 'collector', 'member')
+        OR public.get_auth_church_role(church_id, auth.uid()) IN ('accountant', 'analytics', 'collector', 'member')
     );
 
 DROP POLICY IF EXISTS "Church admins and accountants can manage receiving accounts" ON public.receiving_accounts;
@@ -1082,7 +1083,7 @@ CREATE POLICY "Staff can view church donations; members can view only their own"
     ON public.donations FOR SELECT
     USING (
         public.is_platform_admin(auth.uid())
-        OR public.get_auth_church_role(church_id, auth.uid()) IN ('accountant', 'collector')
+        OR public.get_auth_church_role(church_id, auth.uid()) IN ('accountant', 'analytics', 'collector')
         OR (
             public.get_auth_church_role(church_id, auth.uid()) = 'member'
             AND member_id IN (SELECT member_id FROM public.member_account_links WHERE user_id = auth.uid() AND church_id = donations.church_id)
@@ -1096,16 +1097,16 @@ CREATE POLICY "Church staff can view donation revisions"
     ON public.donation_revisions FOR SELECT
     USING (
         public.is_platform_admin(auth.uid())
-        OR public.get_auth_church_role(church_id, auth.uid()) IN ('accountant', 'collector')
+        OR public.get_auth_church_role(church_id, auth.uid()) IN ('accountant', 'analytics', 'collector')
     );
 
--- 12. AUDIT LOGS RLS (Append-only; viewable by Platform Admin and Accountant)
+-- 12. AUDIT LOGS RLS (Append-only; viewable by Platform Admin, Accountant, and Analytics)
 DROP POLICY IF EXISTS "Audits viewable by Admin and Accountant only" ON public.audit_logs;
 CREATE POLICY "Audits viewable by Admin and Accountant only"
     ON public.audit_logs FOR SELECT
     USING (
         public.is_platform_admin(auth.uid())
-        OR (church_id IS NOT NULL AND public.get_auth_church_role(church_id, auth.uid()) = 'accountant')
+        OR (church_id IS NOT NULL AND public.get_auth_church_role(church_id, auth.uid()) IN ('accountant', 'analytics'))
     );
 
 -- 13. CHURCH SETTINGS RLS (Read by church users; writes strictly Platform Admin only)
@@ -1114,7 +1115,7 @@ CREATE POLICY "Church members and staff can view church settings"
     ON public.church_settings FOR SELECT
     USING (
         public.is_platform_admin(auth.uid())
-        OR public.get_auth_church_role(church_id, auth.uid()) IN ('accountant', 'collector', 'member')
+        OR public.get_auth_church_role(church_id, auth.uid()) IN ('accountant', 'analytics', 'collector', 'member')
     );
 
 DROP POLICY IF EXISTS "Church admins and accountants can insert church settings" ON public.church_settings;
@@ -1150,7 +1151,7 @@ CREATE POLICY "Church staff can view notification jobs"
     ON public.notification_jobs FOR SELECT
     USING (
         public.is_platform_admin(auth.uid())
-        OR public.get_auth_church_role(church_id, auth.uid()) IN ('accountant', 'collector')
+        OR public.get_auth_church_role(church_id, auth.uid()) IN ('accountant', 'analytics', 'collector')
     );
 
 DROP POLICY IF EXISTS "Church staff can update notification jobs" ON public.notification_jobs;
@@ -1171,16 +1172,16 @@ CREATE POLICY "Church staff can view member share links"
     ON public.member_share_links FOR SELECT
     USING (
         public.is_platform_admin(auth.uid())
-        OR public.get_auth_church_role(church_id, auth.uid()) IN ('accountant', 'collector')
+        OR public.get_auth_church_role(church_id, auth.uid()) IN ('accountant', 'analytics', 'collector')
     );
 
--- 17. EXPENSE CATEGORIES RLS (Strictly Platform Admin & Accountant; Collectors and Members blocked)
+-- 17. EXPENSE CATEGORIES RLS (Reads: Platform Admin, Accountant, Analytics; writes: Platform Admin & Accountant)
 DROP POLICY IF EXISTS "Church admins and accountants can view expense categories" ON public.expense_categories;
 CREATE POLICY "Church admins and accountants can view expense categories"
     ON public.expense_categories FOR SELECT
     USING (
         public.is_platform_admin(auth.uid())
-        OR public.get_auth_church_role(church_id, auth.uid()) = 'accountant'
+        OR public.get_auth_church_role(church_id, auth.uid()) IN ('accountant', 'analytics')
     );
 
 DROP POLICY IF EXISTS "Church admins and accountants can insert expense categories" ON public.expense_categories;
@@ -1203,22 +1204,22 @@ CREATE POLICY "Church admins and accountants can update expense categories"
         OR public.get_auth_church_role(church_id, auth.uid()) = 'accountant'
     );
 
--- 18. EXPENSES RLS (Reads strictly Platform Admin & Accountant; writes strictly via SECURITY DEFINER RPCs)
+-- 18. EXPENSES RLS (Reads: Platform Admin, Accountant, Analytics; writes strictly via SECURITY DEFINER RPCs)
 DROP POLICY IF EXISTS "Church admins and accountants can view expenses" ON public.expenses;
 CREATE POLICY "Church admins and accountants can view expenses"
     ON public.expenses FOR SELECT
     USING (
         public.is_platform_admin(auth.uid())
-        OR public.get_auth_church_role(church_id, auth.uid()) = 'accountant'
+        OR public.get_auth_church_role(church_id, auth.uid()) IN ('accountant', 'analytics')
     );
 
--- 19. EXPENSE REVISIONS RLS (Append-only; readable strictly by Platform Admin & Accountant; writes strictly via SECURITY DEFINER RPCs)
+-- 19. EXPENSE REVISIONS RLS (Append-only; readable strictly by Platform Admin, Accountant, Analytics; writes strictly via SECURITY DEFINER RPCs)
 DROP POLICY IF EXISTS "Church admins and accountants can view expense revisions" ON public.expense_revisions;
 CREATE POLICY "Church admins and accountants can view expense revisions"
     ON public.expense_revisions FOR SELECT
     USING (
         public.is_platform_admin(auth.uid())
-        OR public.get_auth_church_role(church_id, auth.uid()) = 'accountant'
+        OR public.get_auth_church_role(church_id, auth.uid()) IN ('accountant', 'analytics')
     );
 
 GRANT SELECT ON public.expenses TO authenticated;
@@ -2526,7 +2527,8 @@ DECLARE
     v_new_member RECORD;
     v_new_profile RECORD;
     v_is_suspended BOOLEAN;
-    v_has_access BOOLEAN;
+    v_is_platform_admin BOOLEAN;
+    v_actor_role TEXT;
 BEGIN
     IF v_actor_id IS NULL THEN
         RAISE EXCEPTION 'Authentication required.';
@@ -2547,18 +2549,15 @@ BEGIN
         RAISE EXCEPTION 'Your access to this church has been suspended.';
     END IF;
 
-    SELECT (
-        public.is_platform_admin(v_actor_id)
-        OR EXISTS (
-            SELECT 1 FROM public.church_access
-            WHERE church_id = p_church_id
-              AND user_id = v_actor_id
-              AND status = 'approved'
-        )
-    ) INTO v_has_access;
+    v_is_platform_admin := public.is_platform_admin(v_actor_id);
+    v_actor_role := public.get_auth_church_role(p_church_id, v_actor_id);
 
-    IF NOT v_has_access THEN
+    IF NOT v_is_platform_admin AND v_actor_role IS NULL THEN
         RAISE EXCEPTION 'Unauthorized: No approved church access for this church.';
+    END IF;
+
+    IF NOT v_is_platform_admin AND v_actor_role = 'analytics' THEN
+        RAISE EXCEPTION 'Unauthorized: Analytics users have view-only access and cannot modify profile records.';
     END IF;
 
     v_clean_name := trim(COALESCE(p_full_name, ''));
@@ -2660,7 +2659,7 @@ $$;
 REVOKE ALL ON FUNCTION public.update_my_member_profile(UUID, TEXT, TEXT, TEXT) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.update_my_member_profile(UUID, TEXT, TEXT, TEXT) TO authenticated;
 
--- 10. STAFF ACCESS MANAGEMENT RPCS (Accountants -> Collector from active linked members; Platform Admins -> all staff roles)
+-- 10. STAFF ACCESS MANAGEMENT RPCS (Accountants -> Collector/Analytics from active linked members; Analytics -> Read-only; Platform Admins -> all staff roles)
 CREATE OR REPLACE FUNCTION public.get_church_staff_management_data(
     p_church_id UUID
 )
@@ -2688,8 +2687,8 @@ BEGIN
     v_is_platform_admin := public.is_platform_admin(v_actor_id);
     v_actor_role := public.get_auth_church_role(p_church_id, v_actor_id);
 
-    IF NOT v_is_platform_admin AND (v_actor_role IS NULL OR v_actor_role <> 'accountant') THEN
-        RAISE EXCEPTION 'Unauthorized: Only Platform Admins and Accountants can view staff access management.';
+    IF NOT v_is_platform_admin AND (v_actor_role IS NULL OR v_actor_role NOT IN ('accountant', 'analytics')) THEN
+        RAISE EXCEPTION 'Unauthorized: Only Platform Admins, Accountants, and Analytics users can view staff access management.';
     END IF;
 
     SELECT COALESCE(jsonb_agg(row_data ORDER BY role_rank, staff_name), '[]'::jsonb)
@@ -2728,8 +2727,9 @@ BEGIN
             ) AS row_data,
             CASE ca.role
                 WHEN 'accountant' THEN 1
-                WHEN 'collector' THEN 2
-                ELSE 3
+                WHEN 'analytics' THEN 2
+                WHEN 'collector' THEN 3
+                ELSE 4
             END AS role_rank,
             COALESCE(p.full_name, m.full_name, '') AS staff_name
         FROM public.church_access ca
@@ -2739,7 +2739,7 @@ BEGIN
         LEFT JOIN public.members m
             ON m.id = mal.member_id AND m.church_id = ca.church_id
         WHERE ca.church_id = p_church_id
-          AND ca.role IN ('accountant', 'collector')
+          AND ca.role IN ('accountant', 'analytics', 'collector')
     ) sub;
 
     SELECT COUNT(*)
@@ -2838,7 +2838,8 @@ BEGIN
                 'member_number', sub.member_number,
                 'village_name', sub.village_name,
                 'membership_status', sub.membership_status,
-                'collector_status', sub.collector_status
+                'collector_status', sub.collector_status,
+                'analytics_status', sub.analytics_status
             )
             ORDER BY lower(sub.full_name), lower(sub.email), sub.user_id
         ), '[]'::jsonb)
@@ -2853,7 +2854,8 @@ BEGIN
                 m.member_number,
                 m.village_name,
                 m.membership_status,
-                ca_col.status AS collector_status
+                ca_col.status AS collector_status,
+                ca_ana.status AS analytics_status
             FROM public.member_account_links mal
             JOIN public.members m
                 ON m.id = mal.member_id AND m.church_id = p_church_id
@@ -2863,6 +2865,10 @@ BEGIN
                 ON ca_col.church_id = p_church_id
                AND ca_col.user_id = mal.user_id
                AND ca_col.role = 'collector'
+            LEFT JOIN public.church_access ca_ana
+                ON ca_ana.church_id = p_church_id
+               AND ca_ana.user_id = mal.user_id
+               AND ca_ana.role = 'analytics'
             WHERE mal.church_id = p_church_id
               AND m.membership_status = 'active'
               AND (
@@ -2913,7 +2919,8 @@ BEGIN
                 'member_number', m.member_number,
                 'village_name', m.village_name,
                 'membership_status', m.membership_status,
-                'collector_status', ca_col.status
+                'collector_status', ca_col.status,
+                'analytics_status', ca_ana.status
             )
             ORDER BY lower(COALESCE(NULLIF(trim(mp.full_name), ''), mp.email, 'User')), lower(mp.email), mp.user_id
         ), '[]'::jsonb)
@@ -2926,7 +2933,11 @@ BEGIN
         LEFT JOIN public.church_access ca_col
             ON ca_col.church_id = p_church_id
            AND ca_col.user_id = mp.user_id
-           AND ca_col.role = 'collector';
+           AND ca_col.role = 'collector'
+        LEFT JOIN public.church_access ca_ana
+            ON ca_ana.church_id = p_church_id
+           AND ca_ana.user_id = mp.user_id
+           AND ca_ana.role = 'analytics';
     END IF;
 
     RETURN v_results;
@@ -2965,8 +2976,8 @@ BEGIN
         RAISE EXCEPTION 'Church and user selection are required.';
     END IF;
 
-    IF v_target_role NOT IN ('collector', 'accountant') THEN
-        RAISE EXCEPTION 'Invalid staff role. Must be collector or accountant.';
+    IF v_target_role NOT IN ('collector', 'analytics', 'accountant') THEN
+        RAISE EXCEPTION 'Invalid staff role. Must be collector, analytics, or accountant.';
     END IF;
 
     v_is_platform_admin := public.is_platform_admin(v_actor_id);
@@ -2975,8 +2986,8 @@ BEGIN
     IF v_is_platform_admin THEN
         NULL;
     ELSIF v_actor_role = 'accountant' THEN
-        IF v_target_role <> 'collector' THEN
-            RAISE EXCEPTION 'Unauthorized: Church Accountants can only assign the Collector role.';
+        IF v_target_role NOT IN ('collector', 'analytics') THEN
+            RAISE EXCEPTION 'Unauthorized: Church Accountants can only assign Collector or Analytics roles.';
         END IF;
 
         SELECT EXISTS (
@@ -2990,7 +3001,7 @@ BEGIN
         ) INTO v_is_active_church_member;
 
         IF NOT v_is_active_church_member THEN
-            RAISE EXCEPTION 'Collectors assigned by an Accountant must be active linked members of this church.';
+            RAISE EXCEPTION 'Staff assigned by an Accountant must be active linked members of this church.';
         END IF;
     ELSE
         RAISE EXCEPTION 'Unauthorized: Only Platform Admins and Accountants can assign staff roles.';
@@ -3106,8 +3117,8 @@ BEGIN
         RAISE EXCEPTION 'Staff assignment not found in this church.';
     END IF;
 
-    IF v_target.role NOT IN ('collector', 'accountant') THEN
-        RAISE EXCEPTION 'Only staff role assignments (collector, accountant) can be managed here.';
+    IF v_target.role NOT IN ('collector', 'analytics', 'accountant') THEN
+        RAISE EXCEPTION 'Only staff role assignments (collector, analytics, accountant) can be managed here.';
     END IF;
 
     v_is_platform_admin := public.is_platform_admin(v_actor_id);
@@ -3116,8 +3127,8 @@ BEGIN
     IF v_is_platform_admin THEN
         NULL;
     ELSIF v_actor_role = 'accountant' THEN
-        IF v_target.role <> 'collector' THEN
-            RAISE EXCEPTION 'Unauthorized: Church Accountants can only suspend or restore Collector access.';
+        IF v_target.role NOT IN ('collector', 'analytics') THEN
+            RAISE EXCEPTION 'Unauthorized: Church Accountants can only suspend or restore Collector or Analytics access.';
         END IF;
     ELSE
         RAISE EXCEPTION 'Unauthorized: Only Platform Admins and Accountants can modify staff access.';
@@ -3681,7 +3692,7 @@ BEGIN
 
     IF NOT public.is_platform_admin(v_actor_id) THEN
         v_role := public.get_auth_church_role(p_church_id, v_actor_id);
-        IF v_role IS NULL OR v_role NOT IN ('accountant', 'collector') THEN
+        IF v_role IS NULL OR v_role NOT IN ('accountant', 'analytics', 'collector') THEN
             RAISE EXCEPTION 'Only authorized church staff can view SMS gateway settings.';
         END IF;
     END IF;
@@ -5070,10 +5081,10 @@ BEGIN
         v_role := 'platform_admin';
     ELSE
         v_role := public.get_auth_church_role(p_church_id, v_actor_id);
-        IF v_role IS NULL OR v_role NOT IN ('accountant', 'collector', 'member') THEN
+        IF v_role IS NULL OR v_role NOT IN ('accountant', 'analytics', 'collector', 'member') THEN
             RAISE EXCEPTION 'You do not have access to this church leaderboard.';
         END IF;
-        v_is_staff := (v_role IN ('accountant', 'collector'));
+        v_is_staff := (v_role IN ('accountant', 'analytics', 'collector'));
     END IF;
 
     v_prefs := public.get_church_leaderboard_preferences(p_church_id);

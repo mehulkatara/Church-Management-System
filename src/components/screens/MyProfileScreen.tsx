@@ -17,7 +17,8 @@ import {
 } from 'lucide-react';
 
 export const MyProfileScreen: React.FC = () => {
-  const { user, profile, activeChurch, refreshUserData } = useAuth();
+  const { user, profile, activeChurch, activeRole, isPlatformAdmin, refreshUserData } = useAuth();
+  const isReadOnlyProfile = !isPlatformAdmin && activeRole === 'analytics';
 
   const [member, setMember] = useState<Member | null>(null);
   const [fullName, setFullName] = useState('');
@@ -108,6 +109,7 @@ export const MyProfileScreen: React.FC = () => {
 
   const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isReadOnlyProfile) return;
     setSaveMessage(null);
     setErrors({});
 
@@ -205,9 +207,23 @@ export const MyProfileScreen: React.FC = () => {
           <span>My Member Profile</span>
         </h1>
         <p className="text-xs text-slate-400">
-          Update your required personal details (full name, 10-digit Indian mobile number, and gender) for church notices and receipts
+          {isReadOnlyProfile
+            ? 'View your personal church member profile details (read-only for Analytics role)'
+            : 'Update your required personal details (full name, 10-digit Indian mobile number, and gender) for church notices and receipts'}
         </p>
       </div>
+
+      {isReadOnlyProfile && (
+        <div className="bg-indigo-950/30 border border-indigo-500/20 rounded-2xl p-4 text-xs text-slate-300 flex items-start gap-2.5">
+          <Lock className="w-4 h-4 text-indigo-400 shrink-0 mt-0.5" />
+          <div>
+            <strong className="text-white block">Read-Only Analytics Account</strong>
+            <span className="text-[11px] text-slate-400">
+              Analytics users have strict view-only access and cannot edit personal or church records.
+            </span>
+          </div>
+        </div>
+      )}
 
       {saveMessage && (
         <div className="p-3 bg-emerald-500/10 border border-emerald-500/20 text-emerald-300 rounded-xl text-xs flex items-center gap-2">
@@ -310,9 +326,10 @@ export const MyProfileScreen: React.FC = () => {
                   setFullName(e.target.value);
                   if (errors.fullName) setErrors((prev) => ({ ...prev, fullName: '' }));
                 }}
+                disabled={isReadOnlyProfile}
                 required
                 placeholder="Enter your full name"
-                className={`w-full bg-slate-950 border rounded-xl pl-10 pr-3.5 py-2.5 text-white text-sm focus:outline-none ${
+                className={`w-full bg-slate-950 border rounded-xl pl-10 pr-3.5 py-2.5 text-white text-sm focus:outline-none disabled:opacity-60 disabled:cursor-not-allowed ${
                   errors.fullName
                     ? 'border-red-500/60 focus:border-red-400'
                     : 'border-slate-700 focus:border-sky-500'
@@ -342,9 +359,10 @@ export const MyProfileScreen: React.FC = () => {
                     setContactPhone(formatIndianMobileInput(e.target.value));
                     if (errors.contactPhone) setErrors((prev) => ({ ...prev, contactPhone: '' }));
                   }}
+                  disabled={isReadOnlyProfile}
                   required
                   placeholder="10-digit mobile number (e.g. 9840123456)"
-                  className={`w-full bg-slate-950 border rounded-xl pl-10 pr-3.5 py-2 text-white font-mono focus:outline-none ${
+                  className={`w-full bg-slate-950 border rounded-xl pl-10 pr-3.5 py-2 text-white font-mono focus:outline-none disabled:opacity-60 disabled:cursor-not-allowed ${
                     errors.contactPhone
                       ? 'border-red-500/60 focus:border-red-400'
                       : 'border-slate-700 focus:border-sky-500'
@@ -372,8 +390,9 @@ export const MyProfileScreen: React.FC = () => {
                   setGender(e.target.value as Gender | '');
                   if (errors.gender) setErrors((prev) => ({ ...prev, gender: '' }));
                 }}
+                disabled={isReadOnlyProfile}
                 required
-                className={`w-full bg-slate-950 border rounded-xl px-3.5 py-2 text-white focus:outline-none ${
+                className={`w-full bg-slate-950 border rounded-xl px-3.5 py-2 text-white focus:outline-none disabled:opacity-60 disabled:cursor-not-allowed ${
                   errors.gender
                     ? 'border-red-500/60 focus:border-red-400'
                     : 'border-slate-700 focus:border-sky-500'
@@ -392,18 +411,20 @@ export const MyProfileScreen: React.FC = () => {
           </div>
         </div>
 
-        <div className="pt-3 border-t border-slate-800 flex items-center justify-between gap-3">
-          <span className="text-[11px] text-slate-500">
-            <span className="text-red-400">*</span> Required fields
-          </span>
-          <button
-            type="submit"
-            disabled={isSaving}
-            className="bg-sky-600 hover:bg-sky-500 disabled:opacity-60 text-white font-semibold text-xs py-2.5 px-5 rounded-xl transition-colors shadow-lg shadow-sky-600/20 cursor-pointer"
-          >
-            {isSaving ? 'Saving...' : 'Save Profile Changes'}
-          </button>
-        </div>
+        {!isReadOnlyProfile && (
+          <div className="pt-3 border-t border-slate-800 flex items-center justify-between gap-3">
+            <span className="text-[11px] text-slate-500">
+              <span className="text-red-400">*</span> Required fields
+            </span>
+            <button
+              type="submit"
+              disabled={isSaving}
+              className="bg-sky-600 hover:bg-sky-500 disabled:opacity-60 text-white font-semibold text-xs py-2.5 px-5 rounded-xl transition-colors shadow-lg shadow-sky-600/20 cursor-pointer"
+            >
+              {isSaving ? 'Saving...' : 'Save Profile Changes'}
+            </button>
+          </div>
+        )}
       </form>
     </div>
   );

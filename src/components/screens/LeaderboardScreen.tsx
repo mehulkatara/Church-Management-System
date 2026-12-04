@@ -64,6 +64,7 @@ export const LeaderboardScreen: React.FC = () => {
   const isStaff =
     isPlatformAdmin ||
     activeRole === 'accountant' ||
+    activeRole === 'analytics' ||
     activeRole === 'collector';
 
   const currentFyInfo = fyOptions.find((f) => f.fyCode === selectedFy) || fyOptions[0];

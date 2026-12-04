@@ -50,8 +50,19 @@ export const Sidebar: React.FC<SidebarProps> = ({
 }) => {
   const { activeRole, isPlatformAdmin, churchPendingRequests } = useAuth();
 
-  const isStaff = activeRole === 'accountant' || 'collector' === activeRole || isPlatformAdmin;
-  const isAccountantOrAdmin = activeRole === 'accountant' || isPlatformAdmin;
+  const isStaff =
+    activeRole === 'accountant' ||
+    activeRole === 'analytics' ||
+    activeRole === 'collector' ||
+    isPlatformAdmin;
+  const isAccountantOrAdmin =
+    activeRole === 'accountant' ||
+    activeRole === 'analytics' ||
+    isPlatformAdmin;
+  const canRecordDonation =
+    activeRole === 'accountant' ||
+    activeRole === 'collector' ||
+    isPlatformAdmin;
   const isAdmin = isPlatformAdmin;
   const isMember = activeRole === 'member';
   const showLeaderboardNav = isStaff;
@@ -72,8 +83,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
   const content = (
     <div className="flex flex-col h-full bg-slate-900 border-r border-slate-800 w-64 p-4 space-y-6">
-      {/* Quick Action: Record Donation (Prominent for staff) */}
-      {isStaff && (
+      {/* Quick Action: Record Donation (Hidden for read-only Analytics and Members) */}
+      {canRecordDonation && (
         <button
           onClick={() => handleNav('record_donation')}
           className="w-full flex items-center justify-center gap-2 bg-gradient-to-r from-sky-500 to-blue-600 hover:from-sky-400 hover:to-blue-500 text-white font-semibold text-xs py-3 px-4 rounded-xl shadow-lg shadow-sky-500/20 transition-all cursor-pointer"

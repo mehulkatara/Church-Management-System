@@ -21,6 +21,8 @@ import {
 export const NotificationStatusScreen: React.FC = () => {
   const { activeChurch, activeRole, isPlatformAdmin } = useAuth();
   const canConfigureSettings = isPlatformAdmin;
+  const canManageSmsJobs =
+    isPlatformAdmin || activeRole === 'accountant' || activeRole === 'collector';
 
   const [gatewayStatus, setGatewayStatus] = useState<AndroidSmsGatewayStatus | null>(null);
   const [jobs, setJobs] = useState<NotificationJob[]>([]);
@@ -61,6 +63,7 @@ export const NotificationStatusScreen: React.FC = () => {
   }, [fetchData]);
 
   const handleRetryJob = async (jobId: string) => {
+    if (!canManageSmsJobs) return;
     setActionJobId(jobId);
     setActionBanner(null);
     try {
@@ -78,6 +81,7 @@ export const NotificationStatusScreen: React.FC = () => {
   };
 
   const handleSyncStatus = async (jobId: string) => {
+    if (!canManageSmsJobs) return;
     setActionJobId(jobId);
     setActionBanner(null);
     try {
@@ -254,19 +258,19 @@ export const NotificationStatusScreen: React.FC = () => {
                 <th className="py-2.5 px-4">Message</th>
                 <th className="py-2.5 px-4 text-center">Attempts</th>
                 <th className="py-2.5 px-4">Status</th>
-                <th className="py-2.5 px-4 text-right">Action</th>
+                {canManageSmsJobs && <th className="py-2.5 px-4 text-right">Action</th>}
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-800/60 text-slate-300">
               {isLoading ? (
                 <tr>
-                  <td colSpan={6} className="py-8 text-center text-slate-500">
+                  <td colSpan={canManageSmsJobs ? 6 : 5} className="py-8 text-center text-slate-500">
                     Loading SMS delivery queue...
                   </td>
                 </tr>
               ) : jobs.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="py-8 text-center text-slate-500">
+                  <td colSpan={canManageSmsJobs ? 6 : 5} className="py-8 text-center text-slate-500">
                     No SMS deliveries recorded yet.
                   </td>
                 </tr>
@@ -311,38 +315,40 @@ export const NotificationStatusScreen: React.FC = () => {
                           </div>
                         )}
                       </td>
-                      <td className="py-2.5 px-4 text-right">
-                        {canRetry && (
-                          <button
-                            type="button"
-                            onClick={() => void handleRetryJob(job.id)}
-                            disabled={isBusy}
-                            className="px-2.5 py-1 bg-slate-800 hover:bg-slate-700 disabled:opacity-60 text-sky-400 text-[11px] font-medium rounded-lg border border-slate-700 transition-colors inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
-                          >
-                            {isBusy ? (
-                              <Loader2 className="w-3 h-3 animate-spin" />
-                            ) : (
-                              <RotateCcw className="w-3 h-3" />
-                            )}
-                            <span>{isBusy ? 'Sending...' : 'Retry'}</span>
-                          </button>
-                        )}
-                        {canSync && (
-                          <button
-                            type="button"
-                            onClick={() => void handleSyncStatus(job.id)}
-                            disabled={isBusy}
-                            className="px-2.5 py-1 bg-slate-800 hover:bg-slate-700 disabled:opacity-60 text-slate-200 text-[11px] font-medium rounded-lg border border-slate-700 transition-colors inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
-                          >
-                            {isBusy ? (
-                              <Loader2 className="w-3 h-3 animate-spin" />
-                            ) : (
-                              <RefreshCw className="w-3 h-3" />
-                            )}
-                            <span>Sync</span>
-                          </button>
-                        )}
-                      </td>
+                      {canManageSmsJobs && (
+                        <td className="py-2.5 px-4 text-right">
+                          {canRetry && (
+                            <button
+                              type="button"
+                              onClick={() => void handleRetryJob(job.id)}
+                              disabled={isBusy}
+                              className="px-2.5 py-1 bg-slate-800 hover:bg-slate-700 disabled:opacity-60 text-sky-400 text-[11px] font-medium rounded-lg border border-slate-700 transition-colors inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                            >
+                              {isBusy ? (
+                                <Loader2 className="w-3 h-3 animate-spin" />
+                              ) : (
+                                <RotateCcw className="w-3 h-3" />
+                              )}
+                              <span>{isBusy ? 'Sending...' : 'Retry'}</span>
+                            </button>
+                          )}
+                          {canSync && (
+                            <button
+                              type="button"
+                              onClick={() => void handleSyncStatus(job.id)}
+                              disabled={isBusy}
+                              className="px-2.5 py-1 bg-slate-800 hover:bg-slate-700 disabled:opacity-60 text-slate-200 text-[11px] font-medium rounded-lg border border-slate-700 transition-colors inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                            >
+                              {isBusy ? (
+                                <Loader2 className="w-3 h-3 animate-spin" />
+                              ) : (
+                                <RefreshCw className="w-3 h-3" />
+                              )}
+                              <span>Sync</span>
+                            </button>
+                          )}
+                        </td>
+                      )}
                     </tr>
                   );
                 })

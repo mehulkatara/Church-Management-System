@@ -3,7 +3,7 @@
  * Decoupled, fully unit-tested business rules & validations.
  */
 
-export type UserRole = 'platform_admin' | 'accountant' | 'collector' | 'member';
+export type UserRole = 'platform_admin' | 'accountant' | 'analytics' | 'collector' | 'member';
 export type MembershipStatus = 'active' | 'inactive';
 export type Gender = 'male' | 'female' | 'other' | 'prefer_not_to_say';
 
@@ -421,8 +421,8 @@ export type PermittedAction =
   | 'cancel_donation' // Platform Admin or Accountant only
   | 'correct_receipt_number' // Platform Admin or Accountant only
   | 'approve_access_request' // Platform Admin or Accountant
-  | 'generate_bulk_reports' // Platform Admin or Accountant only (Collector CANNOT)
-  | 'view_all_church_donations' // Platform Admin, Accountant, Collector
+  | 'generate_bulk_reports' // Platform Admin, Accountant, or Analytics (read-only export)
+  | 'view_all_church_donations' // Platform Admin, Accountant, Analytics, Collector
   | 'view_own_donations_only' // Member
   | 'manage_member_share_links' // Platform Admin, Accountant, Collector
   | 'configure_church_settings'; // Platform Admin only
@@ -454,17 +454,17 @@ export function checkRolePermission(
     case 'assign_collector_role':
       return role === 'platform_admin' || role === 'accountant'
         ? { allowed: true }
-        : { allowed: false, reason: 'Only Platform Admins and Accountants can assign Collector access.' };
+        : { allowed: false, reason: 'Only Platform Admins and Accountants can assign staff roles.' };
 
     case 'create_member':
       return role === 'platform_admin' || role === 'accountant'
         ? { allowed: true }
-        : { allowed: false, reason: 'Collectors and Members cannot register new members.' };
+        : { allowed: false, reason: 'Analytics, Collectors, and Members cannot register new members.' };
 
     case 'edit_member_basic':
       return role === 'platform_admin' || role === 'accountant' || role === 'collector'
         ? { allowed: true }
-        : { allowed: false, reason: 'Insufficient privileges.' };
+        : { allowed: false, reason: 'Insufficient privileges to edit member records.' };
 
     case 'change_member_status':
       return role === 'platform_admin' || role === 'accountant'
@@ -474,7 +474,7 @@ export function checkRolePermission(
     case 'edit_village_name':
       return role === 'platform_admin' || role === 'accountant' || role === 'collector'
         ? { allowed: true }
-        : { allowed: false, reason: 'Members cannot modify Village Name.' };
+        : { allowed: false, reason: 'Insufficient privileges to modify Village Name.' };
 
     case 'edit_gender':
       return role === 'platform_admin' || role === 'accountant' || role === 'collector' || role === 'member'
@@ -484,14 +484,14 @@ export function checkRolePermission(
     case 'create_donation':
       return role === 'platform_admin' || role === 'accountant' || role === 'collector'
         ? { allowed: true }
-        : { allowed: false, reason: 'Members cannot record donations.' };
+        : { allowed: false, reason: 'Analytics users and Members cannot record donations.' };
 
     case 'edit_donation':
     case 'cancel_donation':
     case 'correct_receipt_number':
       return role === 'platform_admin' || role === 'accountant'
         ? { allowed: true }
-        : { allowed: false, reason: 'Collectors cannot edit or cancel donations.' };
+        : { allowed: false, reason: 'Only Platform Admins and Accountants can edit or cancel donations.' };
 
     case 'approve_access_request':
       return role === 'platform_admin' || role === 'accountant'
@@ -499,12 +499,12 @@ export function checkRolePermission(
         : { allowed: false, reason: 'Only Platform Admins and church Accountants can verify and approve member access.' };
 
     case 'generate_bulk_reports':
-      return role === 'platform_admin' || role === 'accountant'
+      return role === 'platform_admin' || role === 'accountant' || role === 'analytics'
         ? { allowed: true }
-        : { allowed: false, reason: 'Collectors cannot generate bulk financial or member exports.' };
+        : { allowed: false, reason: 'Collectors and Members cannot generate bulk financial or member exports.' };
 
     case 'view_all_church_donations':
-      return role === 'platform_admin' || role === 'accountant' || role === 'collector'
+      return role === 'platform_admin' || role === 'accountant' || role === 'analytics' || role === 'collector'
         ? { allowed: true }
         : { allowed: false, reason: 'Members can only view their own donations.' };
 
@@ -514,7 +514,7 @@ export function checkRolePermission(
     case 'manage_member_share_links':
       return role === 'platform_admin' || role === 'accountant' || role === 'collector'
         ? { allowed: true }
-        : { allowed: false, reason: 'Only church staff can generate or revoke member links.' };
+        : { allowed: false, reason: 'Analytics users and Members cannot generate or revoke member links.' };
 
     default:
       return { allowed: false, reason: 'Action not permitted.' };
@@ -524,13 +524,14 @@ export function checkRolePermission(
 const ROLE_PRECEDENCE: Record<string, number> = {
   platform_admin: 0,
   accountant: 1,
-  collector: 2,
-  member: 3,
+  analytics: 2,
+  collector: 3,
+  member: 4,
 };
 
 /**
  * Resolves the highest-privilege role when a user has multiple approved roles
- * in the same church (for example, 'member' + assigned 'collector').
+ * in the same church (for example, 'member' + assigned 'analytics' or 'collector').
  */
 export function getHighestChurchRole(
   roles: Array<UserRole | string | null | undefined>
@@ -551,18 +552,18 @@ export function getHighestChurchRole(
 
 /**
  * Returns which staff roles the actor is permitted to assign within a church.
- * Accountants can assign 'collector' (from church members).
- * Platform Admins can assign 'collector' and 'accountant'.
+ * Accountants can assign 'collector' and 'analytics' (from active linked church members).
+ * Platform Admins can assign 'collector', 'analytics', and 'accountant'.
  */
 export function getAssignableStaffRoles(
   actorRole: UserRole | 'none',
   isPlatformAdmin = false
-): Array<'collector' | 'accountant'> {
+): Array<'collector' | 'analytics' | 'accountant'> {
   if (isPlatformAdmin || actorRole === 'platform_admin') {
-    return ['collector', 'accountant'];
+    return ['collector', 'analytics', 'accountant'];
   }
   if (actorRole === 'accountant') {
-    return ['collector'];
+    return ['collector', 'analytics'];
   }
   return [];
 }
@@ -576,10 +577,10 @@ export function canManageStaffAssignmentStatus(
   isPlatformAdmin = false
 ): boolean {
   if (isPlatformAdmin || actorRole === 'platform_admin') {
-    return targetRole === 'accountant' || targetRole === 'collector';
+    return targetRole === 'accountant' || targetRole === 'analytics' || targetRole === 'collector';
   }
   if (actorRole === 'accountant') {
-    return targetRole === 'collector';
+    return targetRole === 'collector' || targetRole === 'analytics';
   }
   return false;
 }
@@ -1455,6 +1456,7 @@ export interface StaffCandidateOption {
   village_name: string | null;
   membership_status: string | null;
   collector_status: 'approved' | 'suspended' | null;
+  analytics_status?: 'approved' | 'suspended' | null;
 }
 
 /**

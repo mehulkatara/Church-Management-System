@@ -410,6 +410,7 @@ WHERE email = 'admin@yourchurch.org';`}
                       <th className="py-2.5 px-3">Operation / Capability</th>
                       <th className="py-2.5 px-3">Platform Admin</th>
                       <th className="py-2.5 px-3">Accountant</th>
+                      <th className="py-2.5 px-3">Analytics</th>
                       <th className="py-2.5 px-3">Collector</th>
                       <th className="py-2.5 px-3">Member</th>
                     </tr>
@@ -418,14 +419,16 @@ WHERE email = 'admin@yourchurch.org';`}
                     <tr>
                       <td className="py-2 px-3 font-medium text-white">Create Church &amp; Staff Roles</td>
                       <td className="py-2 px-3 text-emerald-400 font-semibold">Yes</td>
-                      <td className="py-2 px-3 text-red-400">No</td>
+                      <td className="py-2 px-3 text-indigo-300">Collector &amp; Analytics</td>
+                      <td className="py-2 px-3 text-red-400">No (View-only)</td>
                       <td className="py-2 px-3 text-red-400">No</td>
                       <td className="py-2 px-3 text-red-400">No</td>
                     </tr>
                     <tr>
                       <td className="py-2 px-3 font-medium text-white">Change Active/Inactive Member Status</td>
-                      <td className="py-2 px-3 text-amber-400 font-semibold">No (unless church Accountant)</td>
                       <td className="py-2 px-3 text-emerald-400 font-semibold">Yes (Reason req.)</td>
+                      <td className="py-2 px-3 text-emerald-400 font-semibold">Yes (Reason req.)</td>
+                      <td className="py-2 px-3 text-red-400">No (View-only)</td>
                       <td className="py-2 px-3 text-red-400">No</td>
                       <td className="py-2 px-3 text-red-400">No</td>
                     </tr>
@@ -433,20 +436,23 @@ WHERE email = 'admin@yourchurch.org';`}
                       <td className="py-2 px-3 font-medium text-white">Edit Village Name</td>
                       <td className="py-2 px-3 text-emerald-400">Yes</td>
                       <td className="py-2 px-3 text-emerald-400">Yes</td>
-                      <td className="py-2 px-3 text-red-400">No</td>
+                      <td className="py-2 px-3 text-red-400">No (View-only)</td>
+                      <td className="py-2 px-3 text-emerald-400">Yes</td>
                       <td className="py-2 px-3 text-red-400">No (Read-only)</td>
                     </tr>
                     <tr>
                       <td className="py-2 px-3 font-medium text-white">Edit Member Gender</td>
                       <td className="py-2 px-3 text-emerald-400">Yes</td>
                       <td className="py-2 px-3 text-emerald-400">Yes</td>
-                      <td className="py-2 px-3 text-red-400">No</td>
+                      <td className="py-2 px-3 text-red-400">No (View-only)</td>
+                      <td className="py-2 px-3 text-emerald-400">Yes</td>
                       <td className="py-2 px-3 text-emerald-400">Yes (Own only)</td>
                     </tr>
                     <tr>
                       <td className="py-2 px-3 font-medium text-white">Record New Donation</td>
                       <td className="py-2 px-3 text-emerald-400">Yes</td>
                       <td className="py-2 px-3 text-emerald-400">Yes</td>
+                      <td className="py-2 px-3 text-red-400">No</td>
                       <td className="py-2 px-3 text-emerald-400 font-semibold">Yes</td>
                       <td className="py-2 px-3 text-red-400">No</td>
                     </tr>
@@ -456,18 +462,21 @@ WHERE email = 'admin@yourchurch.org';`}
                       <td className="py-2 px-3 text-emerald-400">Yes (Reason req.)</td>
                       <td className="py-2 px-3 text-red-400">No</td>
                       <td className="py-2 px-3 text-red-400">No</td>
+                      <td className="py-2 px-3 text-red-400">No</td>
                     </tr>
                     <tr>
-                      <td className="py-2 px-3 font-medium text-white">Manage Expenses &amp; Expense Categories</td>
-                      <td className="py-2 px-3 text-emerald-400">Yes (Reason req. on edit/cancel)</td>
-                      <td className="py-2 px-3 text-emerald-400">Yes (Reason req. on edit/cancel)</td>
+                      <td className="py-2 px-3 font-medium text-white">Expenses &amp; Categories Access</td>
+                      <td className="py-2 px-3 text-emerald-400">Full (Reason req.)</td>
+                      <td className="py-2 px-3 text-emerald-400">Full (Reason req.)</td>
+                      <td className="py-2 px-3 text-indigo-300">View-Only</td>
                       <td className="py-2 px-3 text-red-400">No</td>
                       <td className="py-2 px-3 text-red-400">No</td>
                     </tr>
                     <tr>
-                      <td className="py-2 px-3 font-medium text-white">Approve Member Access Requests</td>
-                      <td className="py-2 px-3 text-emerald-400">Yes</td>
-                      <td className="py-2 px-3 text-emerald-400 font-semibold">Yes</td>
+                      <td className="py-2 px-3 font-medium text-white">Member Access Approvals</td>
+                      <td className="py-2 px-3 text-emerald-400">Approve / Return / Reject</td>
+                      <td className="py-2 px-3 text-emerald-400 font-semibold">Approve / Return / Reject</td>
+                      <td className="py-2 px-3 text-indigo-300">View-Only Queue</td>
                       <td className="py-2 px-3 text-red-400">No</td>
                       <td className="py-2 px-3 text-red-400">No</td>
                     </tr>
@@ -475,6 +484,7 @@ WHERE email = 'admin@yourchurch.org';`}
                       <td className="py-2 px-3 font-medium text-white">Bulk Financial &amp; Member Exports</td>
                       <td className="py-2 px-3 text-emerald-400">Yes</td>
                       <td className="py-2 px-3 text-emerald-400">Yes</td>
+                      <td className="py-2 px-3 text-emerald-400 font-semibold">Yes (Read-Only Exports)</td>
                       <td className="py-2 px-3 text-red-400">No</td>
                       <td className="py-2 px-3 text-red-400">No (Own PDF only)</td>
                     </tr>
@@ -482,6 +492,7 @@ WHERE email = 'admin@yourchurch.org';`}
                       <td className="py-2 px-3 font-medium text-white">View Church Audit Logs</td>
                       <td className="py-2 px-3 text-emerald-400">Yes</td>
                       <td className="py-2 px-3 text-emerald-400">Yes</td>
+                      <td className="py-2 px-3 text-emerald-400 font-semibold">Yes</td>
                       <td className="py-2 px-3 text-red-400">No</td>
                       <td className="py-2 px-3 text-red-400">No</td>
                     </tr>

@@ -385,6 +385,44 @@ export const AuthProvider: React.FC<{
         return true;
       }
 
+      if (persona === 'analytics') {
+        const mockUser = {
+          id: 'u-analytics-004',
+          email: 'analytics@bethel.org',
+          user_metadata: { full_name: 'Hannah Mathew (Analytics)' },
+          created_at: baseDate,
+          app_metadata: { provider: 'google' },
+        } as unknown as User;
+        setUser(mockUser);
+        setProfile({
+          id: mockUser.id,
+          email: 'analytics@bethel.org',
+          full_name: 'Hannah Mathew (Analytics)',
+          phone: '+919840000004',
+          created_at: baseDate,
+          updated_at: baseDate,
+        });
+        setIsPlatformAdmin(false);
+        const access: ChurchAccess = {
+          id: 'acc-analytics-1',
+          church_id: targetChurch.id,
+          user_id: mockUser.id,
+          role: 'analytics',
+          status: 'approved',
+          granted_at: baseDate,
+          granted_by: 'accountant',
+          notes: 'Assigned Read-Only Church Analytics',
+          church: targetChurch,
+        };
+        setChurchAccessList([access]);
+        setAuthorizedChurches([targetChurch]);
+        setActiveChurch(targetChurch);
+        setUserRequests([]);
+        setChurchPendingRequests([]);
+        setIsLoading(false);
+        return true;
+      }
+
       if (persona === 'member') {
         const mockUser = {
           id: 'u-member-002',
@@ -869,7 +907,7 @@ export const AuthProvider: React.FC<{
 
   const canReviewAccessApprovals = useMemo<boolean>(() => {
     if (!activeChurch || !user) return false;
-    return isPlatformAdmin || activeRole === 'accountant';
+    return isPlatformAdmin || activeRole === 'accountant' || activeRole === 'analytics';
   }, [activeChurch, user, isPlatformAdmin, activeRole]);
 
   const refreshPendingApprovals = useCallback(async () => {
