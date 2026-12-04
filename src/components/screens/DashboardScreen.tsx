@@ -27,8 +27,11 @@ import {
   buildMonthlyExpenseComparison,
   buildMonthlyCashFlowComparison,
   canAccessPersonalDonationView,
+  canViewMemberBirthdays,
+  getWeeklyActiveMemberBirthdays,
   type DashboardDonationInput,
   type DashboardExpenseInput,
+  type MemberBirthdayInput,
 } from '../../lib/domain-logic';
 import { DashboardAnalytics } from '../dashboard/DashboardAnalytics';
 import { MemberDashboardLeaderboard } from '../dashboard/MemberDashboardLeaderboard';
@@ -115,6 +118,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({ onNavigate }) 
   const [activeExpenseCount, setActiveExpenseCount] = useState(0);
   const [activeMemberCount, setActiveMemberCount] = useState(0);
   const [inactiveMemberCount, setInactiveMemberCount] = useState(0);
+  const [churchMembersForBirthdays, setChurchMembersForBirthdays] = useState<MemberBirthdayInput[]>([]);
   const [userTotalGiving, setUserTotalGiving] = useState(0);
   const [prevUserTotalGiving, setPrevUserTotalGiving] = useState(0);
   const [recentDonations, setRecentDonations] = useState<DashboardDonationRow[]>([]);
@@ -131,6 +135,9 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({ onNavigate }) 
     activeRole === 'accountant' ||
     activeRole === 'analytics' ||
     isPlatformAdmin;
+  const canViewBirthdays = canViewMemberBirthdays(
+    isPlatformAdmin ? 'platform_admin' : activeRole
+  );
   const canRecordDonation =
     activeRole === 'accountant' ||
     activeRole === 'collector' ||
@@ -145,6 +152,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({ onNavigate }) 
     hasUserSelectedFyRef.current = false;
     setSelectedFy(getFinancialYear(new Date()).fyCode);
     setDiscoveredFyInputs([]);
+    setChurchMembersForBirthdays([]);
     setDashboardViewMode('church');
   }, [activeChurch?.id, activeRole]);
 
@@ -231,15 +239,30 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({ onNavigate }) 
 
       try {
         if (isStaff) {
-          const membersPromise = fetchAllPages<{ membership_status: string | null }>(
-            (from, to) =>
-              client
-                .from('members')
-                .select('membership_status')
-                .eq('church_id', activeChurch.id)
-                .order('id', { ascending: true })
-                .range(from, to)
-          );
+          const membersPromise: Promise<MemberBirthdayInput[]> = canViewBirthdays
+            ? fetchAllPages<MemberBirthdayInput>((from, to) =>
+                client
+                  .from('members')
+                  .select('id, full_name, membership_status, date_of_birth')
+                  .eq('church_id', activeChurch.id)
+                  .order('id', { ascending: true })
+                  .range(from, to)
+              )
+            : fetchAllPages<{ membership_status: string | null }>((from, to) =>
+                client
+                  .from('members')
+                  .select('membership_status')
+                  .eq('church_id', activeChurch.id)
+                  .order('id', { ascending: true })
+                  .range(from, to)
+              ).then((rows) =>
+                rows.map((r, idx) => ({
+                  id: String(idx),
+                  full_name: '',
+                  membership_status: r.membership_status,
+                  date_of_birth: null,
+                }))
+              );
 
           const twoYearDonationsPromise = fetchAllPages<DashboardDonationRow>(
             (from, to) =>
@@ -286,6 +309,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({ onNavigate }) 
 
           setActiveMemberCount(memData.filter((m) => m.membership_status === 'active').length);
           setInactiveMemberCount(memData.filter((m) => m.membership_status === 'inactive').length);
+          setChurchMembersForBirthdays(canViewBirthdays ? memData : []);
 
           const selectedDonRows = allDonData.filter(
             (d) =>
@@ -420,6 +444,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({ onNavigate }) 
     activeChurch,
     isStaff,
     isAdminOrAccountant,
+    canViewBirthdays,
     isMember,
     user,
     selectedFyInfo.startDate,
@@ -516,6 +541,14 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({ onNavigate }) 
   const memberGivingYoY = useMemo(
     () => computeYearOverYearDelta(userTotalGiving, prevUserTotalGiving),
     [userTotalGiving, prevUserTotalGiving]
+  );
+
+  const weeklyActiveBirthdays = useMemo(
+    () =>
+      getWeeklyActiveMemberBirthdays(
+        canViewBirthdays ? churchMembersForBirthdays : []
+      ),
+    [canViewBirthdays, churchMembersForBirthdays]
   );
 
   return (
@@ -1011,6 +1044,96 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({ onNavigate }) 
           </div>
         )}
       </div>
+
+      {/* THIS WEEK'S ACTIVE MEMBER BIRTHDAYS (Mon–Sun; Accountant, Platform Admin & Analytics only) */}
+      {canViewBirthdays && !isShowingPersonalView && !isMember && (
+        <section
+          aria-labelledby="weekly-member-birthdays-heading"
+          className="bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden shadow-xl"
+        >
+          <div className="px-5 py-3.5 border-b border-slate-800 bg-slate-950/60 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <h2
+                id="weekly-member-birthdays-heading"
+                className="text-xs font-semibold text-white tracking-tight"
+              >
+                This Week&apos;s Active Member Birthdays
+              </h2>
+              <span aria-hidden="true" className="text-slate-600 text-xs">
+                ·
+              </span>
+              <span className="text-xs text-slate-400 font-mono tabular-nums">
+                {weeklyActiveBirthdays.weekRange.rangeLabel} (Mon – Sun)
+              </span>
+            </div>
+            <span className="text-xs text-slate-400 font-mono tabular-nums">
+              {isLoading
+                ? 'Loading…'
+                : `${weeklyActiveBirthdays.birthdays.length} active member${
+                    weeklyActiveBirthdays.birthdays.length === 1 ? '' : 's'
+                  }`}
+            </span>
+          </div>
+
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs border-collapse">
+              <thead>
+                <tr className="border-b border-slate-800 bg-slate-950/30 text-slate-400 font-medium">
+                  <th className="py-2.5 px-4">Member Name</th>
+                  <th className="py-2.5 px-4">Birthday Date</th>
+                  <th className="py-2.5 px-4 text-right">Age Turning</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-800/60 text-slate-300">
+                {isLoading ? (
+                  [0, 1].map((idx) => (
+                    <tr key={`bday-skeleton-${idx}`}>
+                      <td className="py-3 px-4">
+                        <div className="h-3.5 w-36 bg-slate-800/80 rounded animate-pulse" />
+                      </td>
+                      <td className="py-3 px-4">
+                        <div className="h-3.5 w-24 bg-slate-800/80 rounded animate-pulse" />
+                      </td>
+                      <td className="py-3 px-4 text-right">
+                        <div className="h-3.5 w-16 bg-slate-800/80 rounded animate-pulse ml-auto" />
+                      </td>
+                    </tr>
+                  ))
+                ) : weeklyActiveBirthdays.birthdays.length === 0 ? (
+                  <tr>
+                    <td colSpan={3} className="py-6 px-4 text-center text-slate-500">
+                      No active member birthdays from{' '}
+                      <span className="font-mono tabular-nums text-slate-400">
+                        {weeklyActiveBirthdays.weekRange.rangeLabel}
+                      </span>{' '}
+                      (Mon – Sun).
+                    </td>
+                  </tr>
+                ) : (
+                  weeklyActiveBirthdays.birthdays.map((b) => (
+                    <tr key={b.id} className="hover:bg-slate-800/40 transition-colors">
+                      <td className="py-2.5 px-4 font-medium text-white">{b.fullName}</td>
+                      <td className="py-2.5 px-4 font-mono tabular-nums whitespace-nowrap">
+                        <span className={b.isToday ? 'text-sky-300 font-semibold' : 'text-slate-300'}>
+                          {b.displayDate}
+                        </span>
+                        {b.isToday && (
+                          <span className="ml-2 text-emerald-400 font-sans font-semibold">
+                            · Today
+                          </span>
+                        )}
+                      </td>
+                      <td className="py-2.5 px-4 text-right font-mono tabular-nums font-semibold text-emerald-400 whitespace-nowrap">
+                        Turning {b.turningAge}
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
 
       {/* MEMBER EMBEDDED TOP 10 LEADERBOARD (Bottom of dashboard, matching Member Portal view) */}
       {isMember && activeChurch && (

@@ -1716,3 +1716,92 @@ test('Accountant, Analytics, and Collector receive personal Member-style donatio
   assert.equal(canGenerateBulkFinancialReports('none'), false);
 });
 
+import {
+  canViewMemberBirthdays,
+  getCurrentWeekMondayToSunday,
+  getWeeklyActiveMemberBirthdays,
+} from './domain-logic';
+
+test('Member dashboard birthdays are strictly restricted to Platform Admin, Accountant, and Analytics', () => {
+  assert.equal(canViewMemberBirthdays('platform_admin'), true);
+  assert.equal(canViewMemberBirthdays('accountant'), true);
+  assert.equal(canViewMemberBirthdays('analytics'), true);
+
+  assert.equal(canViewMemberBirthdays('collector'), false);
+  assert.equal(canViewMemberBirthdays('member'), false);
+  assert.equal(canViewMemberBirthdays('none'), false);
+});
+
+test('getCurrentWeekMondayToSunday computes exact Monday-Sunday window across weekdays and year boundaries', () => {
+  // Friday 2026-12-04 -> Mon 2026-11-30 to Sun 2026-12-06
+  const decWeek = getCurrentWeekMondayToSunday('2026-12-04');
+  assert.equal(decWeek.todayIso, '2026-12-04');
+  assert.equal(decWeek.mondayIso, '2026-11-30');
+  assert.equal(decWeek.sundayIso, '2026-12-06');
+  assert.equal(decWeek.weekDays[0].weekdayShort, 'Mon');
+  assert.equal(decWeek.weekDays[6].weekdayShort, 'Sun');
+  assert.equal(decWeek.weekDays.find((d) => d.isToday)?.isoDate, '2026-12-04');
+
+  // Sunday 2026-12-06 stays in the SAME Mon 2026-11-30 to Sun 2026-12-06 week
+  const sunSameWeek = getCurrentWeekMondayToSunday('2026-12-06');
+  assert.equal(sunSameWeek.mondayIso, '2026-11-30');
+  assert.equal(sunSameWeek.sundayIso, '2026-12-06');
+
+  // Year boundary: Thursday 2026-12-31 -> Mon 2026-12-28 to Sun 2027-01-03
+  const nyWeek = getCurrentWeekMondayToSunday('2026-12-31');
+  assert.equal(nyWeek.mondayIso, '2026-12-28');
+  assert.equal(nyWeek.sundayIso, '2027-01-03');
+  assert.equal(nyWeek.rangeLabel, '28 Dec 2026 – 03 Jan 2027');
+});
+
+test('getWeeklyActiveMemberBirthdays filters active members in Mon-Sun window, computes turning age, and sorts chronologically', () => {
+  const members = [
+    { id: 'm1', full_name: 'Samuel Raj', membership_status: 'active', date_of_birth: '1992-12-06' }, // Sun -> turns 34
+    { id: 'm2', full_name: 'Ananya Grace', membership_status: 'active', date_of_birth: '1996-11-30' }, // Mon -> turns 30
+    { id: 'm3', full_name: 'David Paul', membership_status: 'active', date_of_birth: '1988-12-04' }, // Today Fri -> turns 38
+    { id: 'm4', full_name: 'Inactive Member', membership_status: 'inactive', date_of_birth: '1990-12-04' }, // Excluded: inactive
+    { id: 'm5', full_name: 'Next Week Member', membership_status: 'active', date_of_birth: '1990-12-07' }, // Excluded: Mon next week
+    { id: 'm6', full_name: 'No DOB Member', membership_status: 'active', date_of_birth: null }, // Excluded: null DOB
+  ];
+
+  const res = getWeeklyActiveMemberBirthdays(members, '2026-12-04');
+  assert.deepEqual(
+    res.birthdays.map((b) => ({
+      id: b.id,
+      fullName: b.fullName,
+      birthdayIso: b.birthdayIso,
+      turningAge: b.turningAge,
+      isToday: b.isToday,
+    })),
+    [
+      { id: 'm2', fullName: 'Ananya Grace', birthdayIso: '2026-11-30', turningAge: 30, isToday: false },
+      { id: 'm3', fullName: 'David Paul', birthdayIso: '2026-12-04', turningAge: 38, isToday: true },
+      { id: 'm1', fullName: 'Samuel Raj', birthdayIso: '2026-12-06', turningAge: 34, isToday: false },
+    ]
+  );
+
+  // Year rollover week (2026-12-28 to 2027-01-03): Jan 2 birthday uses 2027 for turning age
+  const nyMembers = [
+    { id: 'ny1', full_name: 'Esther Mary', membership_status: 'active', date_of_birth: '2000-01-02' },
+    { id: 'ny2', full_name: 'Joshua Isaac', membership_status: 'active', date_of_birth: '1995-12-29' },
+  ];
+  const nyRes = getWeeklyActiveMemberBirthdays(nyMembers, '2026-12-31');
+  assert.deepEqual(
+    nyRes.birthdays.map((b) => ({ id: b.id, birthdayIso: b.birthdayIso, turningAge: b.turningAge })),
+    [
+      { id: 'ny2', birthdayIso: '2026-12-29', turningAge: 31 },
+      { id: 'ny1', birthdayIso: '2027-01-02', turningAge: 27 },
+    ]
+  );
+
+  // Leap-year DOB (Feb 29) observed on Feb 28 in non-leap year 2026
+  const leapRes = getWeeklyActiveMemberBirthdays(
+    [{ id: 'l1', full_name: 'Leap Member', membership_status: 'active', date_of_birth: '2000-02-29' }],
+    '2026-02-26'
+  );
+  assert.equal(leapRes.birthdays.length, 1);
+  assert.equal(leapRes.birthdays[0].birthdayIso, '2026-02-28');
+  assert.equal(leapRes.birthdays[0].turningAge, 26);
+});
+
+

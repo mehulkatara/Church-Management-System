@@ -3051,3 +3051,211 @@ export function canGenerateBulkFinancialReports(role: UserRole | 'none'): boolea
   return role === 'platform_admin' || role === 'accountant' || role === 'analytics';
 }
 
+/**
+ * Returns true for roles authorized to view active member birthday details on the Church Dashboard
+ * (Platform Admin, Accountant, Analytics). Strictly denied for Collectors and Members.
+ */
+export function canViewMemberBirthdays(role: UserRole | 'none'): boolean {
+  return role === 'platform_admin' || role === 'accountant' || role === 'analytics';
+}
+
+export interface WeekDaySlot {
+  isoDate: string; // YYYY-MM-DD
+  year: number;
+  month: number; // 1-12
+  day: number; // 1-31
+  weekdayShort: string; // Mon..Sun
+  displayDate: string; // e.g. "Mon, 30 Nov"
+  isToday: boolean;
+}
+
+export interface CurrentWeekRange {
+  todayIso: string;
+  mondayIso: string;
+  sundayIso: string;
+  rangeLabel: string; // e.g. "30 Nov – 06 Dec 2026"
+  weekDays: WeekDaySlot[];
+}
+
+export interface MemberBirthdayInput {
+  id: string;
+  full_name: string;
+  membership_status: string | null | undefined;
+  date_of_birth: string | null | undefined;
+}
+
+export interface WeeklyMemberBirthdayEntry {
+  id: string;
+  fullName: string;
+  birthdayIso: string;
+  weekdayShort: string;
+  displayDate: string;
+  turningAge: number;
+  isToday: boolean;
+}
+
+const WEEKDAY_MON_TO_SUN = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'] as const;
+
+function isGregorianLeapYear(year: number): boolean {
+  return (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0;
+}
+
+function resolveIstReferenceIsoDate(referenceDate?: Date | string): string {
+  if (typeof referenceDate === 'string') {
+    const norm = normalizeIsoDate(referenceDate);
+    if (norm) return norm;
+    const parsed = new Date(referenceDate);
+    if (!Number.isNaN(parsed.getTime())) {
+      return parsed.toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+    }
+  } else if (referenceDate instanceof Date && !Number.isNaN(referenceDate.getTime())) {
+    return referenceDate.toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+  }
+  return new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+}
+
+function formatUtcPartsToIso(year: number, month: number, day: number): string {
+  const mm = String(month).padStart(2, '0');
+  const dd = String(day).padStart(2, '0');
+  return `${year}-${mm}-${dd}`;
+}
+
+/**
+ * Computes the current calendar week from Monday through Sunday in Asia/Kolkata timezone.
+ */
+export function getCurrentWeekMondayToSunday(referenceDate?: Date | string): CurrentWeekRange {
+  const todayIso = resolveIstReferenceIsoDate(referenceDate);
+  const [yrStr, moStr, dyStr] = todayIso.split('-');
+  const refYear = parseInt(yrStr, 10);
+  const refMonth = parseInt(moStr, 10);
+  const refDay = parseInt(dyStr, 10);
+
+  const refUtc = new Date(Date.UTC(refYear, refMonth - 1, refDay));
+  // JS getUTCDay(): 0 = Sun, 1 = Mon, ..., 6 = Sat -> offset from Monday (0..6)
+  const offsetFromMonday = (refUtc.getUTCDay() + 6) % 7;
+
+  const weekDays: WeekDaySlot[] = [];
+  for (let i = 0; i < 7; i++) {
+    const slotUtc = new Date(Date.UTC(refYear, refMonth - 1, refDay - offsetFromMonday + i));
+    const year = slotUtc.getUTCFullYear();
+    const month = slotUtc.getUTCMonth() + 1;
+    const day = slotUtc.getUTCDate();
+    const isoDate = formatUtcPartsToIso(year, month, day);
+    const weekdayShort = WEEKDAY_MON_TO_SUN[i];
+    const shortMonth = SHORT_MONTH_NAMES[month - 1] || String(month);
+    const dayPadded = String(day).padStart(2, '0');
+    weekDays.push({
+      isoDate,
+      year,
+      month,
+      day,
+      weekdayShort,
+      displayDate: `${weekdayShort}, ${dayPadded} ${shortMonth}`,
+      isToday: isoDate === todayIso,
+    });
+  }
+
+  const mon = weekDays[0];
+  const sun = weekDays[6];
+  const monShortMonth = SHORT_MONTH_NAMES[mon.month - 1] || String(mon.month);
+  const sunShortMonth = SHORT_MONTH_NAMES[sun.month - 1] || String(sun.month);
+  const monDay = String(mon.day).padStart(2, '0');
+  const sunDay = String(sun.day).padStart(2, '0');
+
+  const rangeLabel =
+    mon.year === sun.year
+      ? `${monDay} ${monShortMonth} – ${sunDay} ${sunShortMonth} ${sun.year}`
+      : `${monDay} ${monShortMonth} ${mon.year} – ${sunDay} ${sunShortMonth} ${sun.year}`;
+
+  return {
+    todayIso,
+    mondayIso: mon.isoDate,
+    sundayIso: sun.isoDate,
+    rangeLabel,
+    weekDays,
+  };
+}
+
+/**
+ * Filters active church members whose birthday falls in the current Monday–Sunday week,
+ * computing turning age on that birthday date and sorting chronologically (Mon → Sun).
+ */
+export function getWeeklyActiveMemberBirthdays(
+  members: readonly MemberBirthdayInput[],
+  referenceDate?: Date | string
+): {
+  weekRange: CurrentWeekRange;
+  birthdays: WeeklyMemberBirthdayEntry[];
+} {
+  const weekRange = getCurrentWeekMondayToSunday(referenceDate);
+  const birthdays: WeeklyMemberBirthdayEntry[] = [];
+
+  for (const member of members) {
+    if (!member || member.membership_status !== 'active') continue;
+    const normalizedDob = normalizeIsoDate(member.date_of_birth);
+    if (!normalizedDob) continue;
+
+    const [byStr, bmStr, bdStr] = normalizedDob.split('-');
+    const birthYear = parseInt(byStr, 10);
+    const birthMonth = parseInt(bmStr, 10);
+    const birthDay = parseInt(bdStr, 10);
+
+    // Validate genuine calendar DOB
+    const dobCheck = new Date(Date.UTC(birthYear, birthMonth - 1, birthDay));
+    if (
+      dobCheck.getUTCFullYear() !== birthYear ||
+      dobCheck.getUTCMonth() !== birthMonth - 1 ||
+      dobCheck.getUTCDate() !== birthDay
+    ) {
+      continue;
+    }
+
+    const matchingSlot = weekRange.weekDays.find((slot) => {
+      if (slot.month === birthMonth && slot.day === birthDay) {
+        return true;
+      }
+      // Observe Feb 29 birthdays on Feb 28 in non-leap years
+      if (
+        birthMonth === 2 &&
+        birthDay === 29 &&
+        !isGregorianLeapYear(slot.year) &&
+        slot.month === 2 &&
+        slot.day === 28
+      ) {
+        return true;
+      }
+      return false;
+    });
+
+    if (!matchingSlot) continue;
+
+    const turningAge = matchingSlot.year - birthYear;
+    if (turningAge < 0 || turningAge > 150) continue;
+
+    const fullName = (member.full_name || '').trim() || 'Member';
+    birthdays.push({
+      id: member.id,
+      fullName,
+      birthdayIso: matchingSlot.isoDate,
+      weekdayShort: matchingSlot.weekdayShort,
+      displayDate: matchingSlot.displayDate,
+      turningAge,
+      isToday: matchingSlot.isToday,
+    });
+  }
+
+  birthdays.sort((a, b) => {
+    if (a.birthdayIso !== b.birthdayIso) {
+      return a.birthdayIso.localeCompare(b.birthdayIso);
+    }
+    const nameCmp = a.fullName.localeCompare(b.fullName, undefined, { sensitivity: 'base' });
+    if (nameCmp !== 0) return nameCmp;
+    return a.id.localeCompare(b.id);
+  });
+
+  return {
+    weekRange,
+    birthdays,
+  };
+}
+
