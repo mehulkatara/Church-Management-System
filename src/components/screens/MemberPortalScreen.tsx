@@ -27,8 +27,11 @@ import {
   buildMonthlyDonationComparison,
   buildCategoryBreakdown,
   computeYearOverYearDelta,
+  buildChurchSubdomainUrl,
+  buildChurchHostLabel,
   type DashboardDonationInput,
 } from '../../lib/domain-logic';
+import { getConfiguredRootDomain } from '../../lib/church-slug';
 import { redeemMemberShareLink } from '../../lib/member-share-links';
 import { DashboardAnalytics } from '../dashboard/DashboardAnalytics';
 
@@ -272,8 +275,29 @@ export const MemberPortalScreen: React.FC<MemberPortalScreenProps> = ({
     const churchInfo = payload?.church;
     const churchSlug = churchInfo?.slug?.trim() || '';
     const churchName = churchInfo?.name?.trim() || '';
+    const configuredRootDomain = getConfiguredRootDomain();
+    const currentHref = typeof window !== 'undefined' ? window.location.href : '';
     const hasChurchRoute = isExpiredOrRevoked && Boolean(churchSlug);
-    const signInPath = hasChurchRoute ? `/${churchSlug}` : '/';
+    const churchSubdomainUrl = hasChurchRoute
+      ? buildChurchSubdomainUrl(currentHref, churchSlug, configuredRootDomain)
+      : '';
+    const churchHostLabel = hasChurchRoute
+      ? buildChurchHostLabel(currentHref, churchSlug, configuredRootDomain)
+      : '';
+    const handleGoToSignIn = () => {
+      if (churchSubdomainUrl && typeof window !== 'undefined') {
+        try {
+          const target = new URL(churchSubdomainUrl);
+          if (target.origin !== window.location.origin) {
+            window.location.assign(churchSubdomainUrl);
+            return;
+          }
+        } catch {
+          // fall through to root sign-in navigation
+        }
+      }
+      onNavigatePath('/');
+    };
     const primaryCtaLabel =
       hasChurchRoute && churchName
         ? `Go to Church Sign-In (${churchName})`
@@ -311,7 +335,7 @@ export const MemberPortalScreen: React.FC<MemberPortalScreenProps> = ({
             </div>
             <button
               type="button"
-              onClick={() => onNavigatePath(signInPath)}
+              onClick={handleGoToSignIn}
               className="text-xs text-slate-300 hover:text-white flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
             >
               <ArrowLeft className="w-3.5 h-3.5" />
@@ -348,9 +372,9 @@ export const MemberPortalScreen: React.FC<MemberPortalScreenProps> = ({
                   link your profile to your member record. Once linked, you can log in anytime to
                   view your profile, donations, and leaderboard without needing single-use links.
                 </p>
-                {hasChurchRoute && (
+                {hasChurchRoute && churchHostLabel && (
                   <div className="pt-1 text-[11px] font-mono text-sky-400 truncate">
-                    /{churchSlug}
+                    {churchHostLabel}
                   </div>
                 )}
               </div>
@@ -362,7 +386,7 @@ export const MemberPortalScreen: React.FC<MemberPortalScreenProps> = ({
               </span>
               <button
                 type="button"
-                onClick={() => onNavigatePath(signInPath)}
+                onClick={handleGoToSignIn}
                 className="px-4 py-2 rounded-xl bg-sky-600 hover:bg-sky-500 text-white text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
                 {primaryCtaLabel}

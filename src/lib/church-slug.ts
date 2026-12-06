@@ -1,10 +1,21 @@
 import { supabase, supabaseConfig } from './supabase';
 import type { Church } from '../types/database';
-import { validateChurchSlug, suggestChurchSlug } from './domain-logic';
+import { validateChurchSlug } from './domain-logic';
 
 const PREVIEW_CHURCHES_KEY = 'cms_preview_churches';
-export const SCOPED_CHURCH_SLUG_SESSION_KEY = 'cms_scoped_church_slug';
-export const SCOPED_CHURCH_OAUTH_KEY = 'cms_oauth_scoped_church_slug';
+
+export function getConfiguredRootDomain(): string | null {
+  try {
+    const envObj = (import.meta as unknown as { env?: Record<string, string | undefined> }).env;
+    const raw = envObj?.VITE_APP_ROOT_DOMAIN;
+    if (typeof raw === 'string' && raw.trim()) {
+      return raw.trim();
+    }
+  } catch {
+    // ignore in non-Vite test runners
+  }
+  return null;
+}
 
 export const DEFAULT_PREVIEW_CHURCHES: Church[] = [
   {
@@ -54,38 +65,6 @@ export function savePreviewChurches(churches: Church[]): void {
     window.localStorage.setItem(PREVIEW_CHURCHES_KEY, JSON.stringify(churches));
   } catch {
     // ignore
-  }
-}
-
-export function persistScopedChurchSlug(slug: string | null, includeOAuthHandoff = false): void {
-  if (typeof window === 'undefined') return;
-  try {
-    if (slug) {
-      window.sessionStorage.setItem(SCOPED_CHURCH_SLUG_SESSION_KEY, slug);
-      if (includeOAuthHandoff) {
-        window.localStorage.setItem(SCOPED_CHURCH_OAUTH_KEY, slug);
-      }
-    } else {
-      window.sessionStorage.removeItem(SCOPED_CHURCH_SLUG_SESSION_KEY);
-      window.localStorage.removeItem(SCOPED_CHURCH_OAUTH_KEY);
-    }
-  } catch {
-    // ignore
-  }
-}
-
-export function consumeOAuthScopedChurchSlug(): string | null {
-  if (typeof window === 'undefined') return null;
-  try {
-    const oauthSlug = window.localStorage.getItem(SCOPED_CHURCH_OAUTH_KEY);
-    if (oauthSlug) {
-      window.localStorage.removeItem(SCOPED_CHURCH_OAUTH_KEY);
-      return suggestChurchSlug(oauthSlug) || null;
-    }
-    const sessionSlug = window.sessionStorage.getItem(SCOPED_CHURCH_SLUG_SESSION_KEY);
-    return sessionSlug ? suggestChurchSlug(sessionSlug) || null : null;
-  } catch {
-    return null;
   }
 }
 

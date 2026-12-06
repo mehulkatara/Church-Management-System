@@ -1149,12 +1149,21 @@ export function filterVillageSuggestions(
 }
 
 /**
- * Builds the unauthenticated single-use member portal URL.
+ * Builds the unauthenticated single-use member portal URL (scoped to the church subdomain when provided).
  */
-export function buildMemberPortalUrl(origin: string, rawToken: string): string {
-  const cleanOrigin = (origin || '').replace(/\/+$/, '');
+export function buildMemberPortalUrl(
+  originOrHref: string,
+  rawToken: string,
+  churchSlug?: string | null,
+  configuredRootDomain?: string | null
+): string {
   const cleanToken = (rawToken || '').trim();
-  return `${cleanOrigin}/member-portal?token=${encodeURIComponent(cleanToken)}`;
+  const cleanSlug = churchSlug ? suggestChurchSlug(churchSlug) : '';
+  const baseOrigin =
+    cleanSlug && validateChurchSlug(cleanSlug).valid
+      ? buildChurchSubdomainUrl(originOrHref, cleanSlug, configuredRootDomain)
+      : (originOrHref || '').replace(/\/+$/, '');
+  return `${baseOrigin}/member-portal?token=${encodeURIComponent(cleanToken)}`;
 }
 
 /**
@@ -1182,6 +1191,20 @@ export function buildMemberShareWhatsAppUrl(params: {
 }
 
 const RESERVED_CHURCH_SLUGS = new Set([
+  'www',
+  'mail',
+  'smtp',
+  'imap',
+  'pop',
+  'ftp',
+  'cdn',
+  'static',
+  'ns1',
+  'ns2',
+  'app',
+  'admin',
+  'dashboard',
+  'portal',
   'home',
   'privacy',
   'privacy-policy',
@@ -1197,9 +1220,37 @@ const RESERVED_CHURCH_SLUGS = new Set([
   'robots-txt',
 ]);
 
+const TWO_PART_PUBLIC_SUFFIXES = new Set([
+  'co.in',
+  'org.in',
+  'net.in',
+  'ac.in',
+  'edu.in',
+  'gov.in',
+  'co.uk',
+  'org.uk',
+  'ac.uk',
+  'com.au',
+  'org.au',
+  'net.au',
+  'co.nz',
+  'org.nz',
+  'co.za',
+  'com.br',
+  'com.sg',
+]);
+
+const PLATFORM_THREE_LABEL_SUFFIXES = new Set([
+  'pages.dev',
+  'vercel.app',
+  'netlify.app',
+  'fly.dev',
+  'onrender.com',
+]);
+
 /**
- * Normalizes user input while typing into a custom church URL slug field
- * (lowercase, replaces spaces/symbols with hyphens, preserves a trailing hyphen while typing).
+ * Normalizes user input while typing into a custom church subdomain field
+ * (lowercase, replaces spaces/symbols with hyphens, preserves a trailing hyphen while typing, max 63 DNS label chars).
  */
 export function normalizeChurchSlugInput(value: string): string {
   return (value || '')
@@ -1207,19 +1258,19 @@ export function normalizeChurchSlugInput(value: string): string {
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/-{2,}/g, '-')
     .replace(/^-+/, '')
-    .slice(0, 64);
+    .slice(0, 63);
 }
 
 /**
- * Generates a clean finalized kebab-case slug suggestion from a church name or code.
+ * Generates a clean finalized DNS-safe subdomain label from a church name or code.
  */
 export function suggestChurchSlug(codeOrName: string): string {
   const cleaned = normalizeChurchSlugInput(codeOrName).replace(/-+$/, '');
-  return cleaned.slice(0, 64);
+  return cleaned.slice(0, 63);
 }
 
 /**
- * Validates and finalizes a custom church URL slug before saving.
+ * Validates and finalizes a custom church subdomain label before saving.
  */
 export function validateChurchSlug(slug: string): {
   valid: boolean;
@@ -1229,20 +1280,20 @@ export function validateChurchSlug(slug: string): {
   const normalized = normalizeChurchSlugInput(slug).replace(/-+$/, '');
 
   if (!normalized) {
-    return { valid: false, normalized, error: 'Church URL slug is required.' };
+    return { valid: false, normalized, error: 'Church subdomain name is required.' };
   }
   if (normalized.length < 2) {
     return {
       valid: false,
       normalized,
-      error: 'URL slug must be at least 2 characters long.',
+      error: 'Subdomain name must be at least 2 characters long.',
     };
   }
-  if (normalized.length > 64) {
+  if (normalized.length > 63) {
     return {
       valid: false,
       normalized,
-      error: 'URL slug cannot exceed 64 characters.',
+      error: 'Subdomain name cannot exceed 63 characters.',
     };
   }
   if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(normalized)) {
@@ -1256,37 +1307,189 @@ export function validateChurchSlug(slug: string): {
     return {
       valid: false,
       normalized,
-      error: `"${normalized}" is a reserved application route. Please choose another slug.`,
+      error: `"${normalized}" is a reserved subdomain name. Please choose another.`,
     };
   }
 
   return { valid: true, normalized };
 }
 
-/**
- * Extracts a church slug from root-level URL paths formatted as /<slug>.
- */
-export function extractChurchSlugFromPath(pathname: string): string | null {
-  const clean = (pathname || '').replace(/\/+$/, '');
-  const match = /^\/([^/]+)$/.exec(clean);
-  if (!match) return null;
+function isIpLiteralHostname(hostname: string): boolean {
+  if (!hostname) return false;
+  if (/^\d{1,3}(?:\.\d{1,3}){3}$/.test(hostname)) return true;
+  if (hostname.includes(':')) return true;
+  return false;
+}
 
+function parseUrlHostParts(urlOrHost: string): {
+  protocol: string;
+  hostname: string;
+  port: string;
+} {
+  const trimmed = (urlOrHost || '').trim();
+  if (!trimmed) {
+    return { protocol: 'https:', hostname: '', port: '' };
+  }
   try {
-    const decoded = decodeURIComponent(match[1]);
-    const validation = validateChurchSlug(decoded);
-    return validation.valid ? validation.normalized : null;
+    const hasScheme = /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(trimmed);
+    const parsed = new URL(hasScheme ? trimmed : `https://${trimmed.replace(/^\/+/, '')}`);
+    return {
+      protocol: parsed.protocol || 'https:',
+      hostname: (parsed.hostname || '').toLowerCase(),
+      port: parsed.port || '',
+    };
   } catch {
-    return null;
+    const cleanHost = trimmed
+      .replace(/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//, '')
+      .split('/')[0]
+      .split(':')[0]
+      .toLowerCase();
+    return { protocol: 'https:', hostname: cleanHost, port: '' };
   }
 }
 
 /**
- * Builds the full shareable login and member onboarding URL for a church.
+ * Normalizes an optional root domain configuration (e.g. "https://www.example.com/" -> "example.com").
  */
-export function buildChurchPortalUrl(origin: string, slug: string): string {
-  const cleanOrigin = (origin || '').replace(/\/+$/, '');
+export function normalizeRootDomain(raw?: string | null): string {
+  if (!raw || typeof raw !== 'string') return '';
+  const { hostname } = parseUrlHostParts(raw);
+  return hostname.replace(/^www\./, '').replace(/^\.+|\.+$/g, '');
+}
+
+/**
+ * Resolves the base root domain from a URL/hostname or configured VITE_APP_ROOT_DOMAIN.
+ */
+export function resolveRootDomainFromHost(
+  urlOrHost: string,
+  configuredRootDomain?: string | null
+): string {
+  const configRoot = normalizeRootDomain(configuredRootDomain);
+  if (configRoot) return configRoot;
+
+  const { hostname } = parseUrlHostParts(urlOrHost);
+  if (!hostname) return '';
+  if (isIpLiteralHostname(hostname)) return hostname;
+
+  const cleanHost = hostname.replace(/^www\./, '').replace(/\.+$/, '');
+  const parts = cleanHost.split('.').filter(Boolean);
+  if (parts.length <= 1) return parts[0] || '';
+
+  if (parts[parts.length - 1] === 'localhost') {
+    return 'localhost';
+  }
+
+  if (parts.length >= 2) {
+    const tail2 = parts.slice(-2).join('.');
+    if (tail2 === 'run.app' || tail2 === 'workers.dev') {
+      return parts.length >= 4 ? parts.slice(-4).join('.') : cleanHost;
+    }
+    if (PLATFORM_THREE_LABEL_SUFFIXES.has(tail2) || TWO_PART_PUBLIC_SUFFIXES.has(tail2)) {
+      return parts.length >= 3 ? parts.slice(-3).join('.') : cleanHost;
+    }
+  }
+
+  return parts.slice(-2).join('.');
+}
+
+/**
+ * Extracts a valid church subdomain label from a hostname/URL (e.g. "grace-bethel.example.com" -> "grace-bethel").
+ * Returns null on root domains, www, IPs, and platform preview hosts without a church subdomain.
+ */
+export function extractChurchSubdomainFromHost(
+  urlOrHost: string,
+  configuredRootDomain?: string | null
+): string | null {
+  const { hostname } = parseUrlHostParts(urlOrHost);
+  if (!hostname || isIpLiteralHostname(hostname)) return null;
+
+  const rootDomain = resolveRootDomainFromHost(hostname, configuredRootDomain);
+  if (!rootDomain || isIpLiteralHostname(rootDomain)) return null;
+
+  const cleanHost = hostname.replace(/\.+$/, '');
+  if (cleanHost === rootDomain || cleanHost === `www.${rootDomain}`) {
+    return null;
+  }
+
+  const suffix = `.${rootDomain}`;
+  if (!cleanHost.endsWith(suffix)) {
+    return null;
+  }
+
+  const prefix = cleanHost.slice(0, -suffix.length);
+  if (!prefix || prefix.includes('.') || prefix === 'www') {
+    return null;
+  }
+
+  const validation = validateChurchSlug(prefix);
+  return validation.valid ? validation.normalized : null;
+}
+
+/**
+ * Builds the full subdomain portal URL for a church (e.g. "https://grace-bethel.example.com").
+ */
+export function buildChurchSubdomainUrl(
+  originOrHref: string,
+  slug: string,
+  configuredRootDomain?: string | null
+): string {
+  const { protocol, hostname, port } = parseUrlHostParts(originOrHref);
   const cleanSlug = suggestChurchSlug(slug);
-  return `${cleanOrigin}/${cleanSlug}`;
+  const resolvedRoot = resolveRootDomainFromHost(hostname, configuredRootDomain);
+  const fallbackConfig = normalizeRootDomain(configuredRootDomain);
+  const rootDomain =
+    resolvedRoot && !isIpLiteralHostname(resolvedRoot)
+      ? resolvedRoot
+      : fallbackConfig || 'example.com';
+  const portSuffix = port ? `:${port}` : '';
+
+  if (!cleanSlug) {
+    return `${protocol}//${rootDomain}${portSuffix}`;
+  }
+  return `${protocol}//${cleanSlug}.${rootDomain}${portSuffix}`;
+}
+
+/**
+ * Returns the subdomain host label without scheme (e.g. "grace-bethel.example.com").
+ */
+export function buildChurchHostLabel(
+  originOrHref: string,
+  slug: string,
+  configuredRootDomain?: string | null
+): string {
+  const fullUrl = buildChurchSubdomainUrl(originOrHref, slug, configuredRootDomain);
+  return parseUrlHostParts(fullUrl).hostname;
+}
+
+/**
+ * Returns the dotted root domain suffix for UI input adornment (e.g. ".example.com").
+ */
+export function getRootDomainSuffix(
+  originOrHref: string,
+  configuredRootDomain?: string | null
+): string {
+  const resolvedRoot = resolveRootDomainFromHost(originOrHref, configuredRootDomain);
+  const fallbackConfig = normalizeRootDomain(configuredRootDomain);
+  const rootDomain =
+    resolvedRoot && !isIpLiteralHostname(resolvedRoot)
+      ? resolvedRoot
+      : fallbackConfig || 'example.com';
+  return `.${rootDomain}`;
+}
+
+/**
+ * Builds the root multi-church application URL without any church subdomain (e.g. "https://example.com/").
+ */
+export function buildRootAppUrl(
+  originOrHref: string,
+  configuredRootDomain?: string | null
+): string {
+  const { protocol, hostname, port } = parseUrlHostParts(originOrHref);
+  const resolvedRoot = resolveRootDomainFromHost(hostname, configuredRootDomain);
+  const fallbackConfig = normalizeRootDomain(configuredRootDomain);
+  const rootDomain = resolvedRoot || fallbackConfig || hostname || 'example.com';
+  const portSuffix = port ? `:${port}` : '';
+  return `${protocol}//${rootDomain}${portSuffix}/`;
 }
 
 /**
@@ -3256,6 +3459,365 @@ export function getWeeklyActiveMemberBirthdays(
   return {
     weekRange,
     birthdays,
+  };
+}
+
+export interface ValidateOpeningBalanceParams {
+  openingBalance: string | number | null | undefined;
+  openingDate: string | null | undefined;
+  notes?: string | null | undefined;
+  defaultOpeningDate?: string;
+}
+
+export interface ValidateOpeningBalanceResult {
+  valid: boolean;
+  error?: string;
+  normalized: {
+    opening_balance: number;
+    opening_date: string;
+    notes: string | null;
+  };
+}
+
+function isStrictCalendarIsoDate(value: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const [yStr, mStr, dStr] = value.split('-');
+  const year = parseInt(yStr, 10);
+  const month = parseInt(mStr, 10);
+  const day = parseInt(dStr, 10);
+  const dt = new Date(Date.UTC(year, month - 1, day));
+  return (
+    dt.getUTCFullYear() === year &&
+    dt.getUTCMonth() === month - 1 &&
+    dt.getUTCDate() === day
+  );
+}
+
+function roundCurrency(value: number): number {
+  return Math.round((value + Number.EPSILON) * 100) / 100;
+}
+
+/**
+ * Validates and normalizes an account opening balance entry (non-negative INR, valid YYYY-MM-DD date).
+ */
+export function validateAccountOpeningBalanceInput(
+  params: ValidateOpeningBalanceParams
+): ValidateOpeningBalanceResult {
+  const fallbackDate =
+    params.defaultOpeningDate && isStrictCalendarIsoDate(params.defaultOpeningDate)
+      ? params.defaultOpeningDate
+      : getFinancialYear(new Date()).startDate;
+
+  const rawDate = (params.openingDate || '').trim() || fallbackDate;
+  const rawBalanceStr =
+    typeof params.openingBalance === 'number'
+      ? String(params.openingBalance)
+      : (params.openingBalance || '').trim();
+  const cleanNotes = (params.notes || '').trim() || null;
+
+  let parsedAmount = 0;
+  if (rawBalanceStr !== '') {
+    const cleanedNumeric = rawBalanceStr.replace(/,/g, '');
+    if (!/^-?\d+(?:\.\d+)?$/.test(cleanedNumeric)) {
+      return {
+        valid: false,
+        error: 'Opening balance must be a valid number (₹0 or greater).',
+        normalized: {
+          opening_balance: 0,
+          opening_date: isStrictCalendarIsoDate(rawDate) ? rawDate : fallbackDate,
+          notes: cleanNotes,
+        },
+      };
+    }
+    parsedAmount = Number(cleanedNumeric);
+  }
+
+  if (!Number.isFinite(parsedAmount) || parsedAmount < 0) {
+    return {
+      valid: false,
+      error: 'Opening balance cannot be negative.',
+      normalized: {
+        opening_balance: 0,
+        opening_date: isStrictCalendarIsoDate(rawDate) ? rawDate : fallbackDate,
+        notes: cleanNotes,
+      },
+    };
+  }
+
+  if (parsedAmount > 999999999999.99) {
+    return {
+      valid: false,
+      error: 'Opening balance exceeds the maximum supported amount.',
+      normalized: {
+        opening_balance: 0,
+        opening_date: isStrictCalendarIsoDate(rawDate) ? rawDate : fallbackDate,
+        notes: cleanNotes,
+      },
+    };
+  }
+
+  if (!isStrictCalendarIsoDate(rawDate)) {
+    return {
+      valid: false,
+      error: 'Please enter a valid opening balance date (YYYY-MM-DD).',
+      normalized: {
+        opening_balance: roundCurrency(parsedAmount),
+        opening_date: fallbackDate,
+        notes: cleanNotes,
+      },
+    };
+  }
+
+  return {
+    valid: true,
+    normalized: {
+      opening_balance: roundCurrency(parsedAmount),
+      opening_date: rawDate,
+      notes: cleanNotes,
+    },
+  };
+}
+
+export interface FundAccountInput {
+  id: string;
+  account_name: string;
+  account_type: 'cash' | 'bank';
+  bank_name?: string | null;
+  account_number_mask?: string | null;
+  is_active?: boolean;
+}
+
+export interface AccountOpeningBalanceInput {
+  receiving_account_id: string;
+  opening_balance: number;
+  opening_date: string;
+  notes?: string | null;
+}
+
+export interface FundDonationInput {
+  amount: number | string;
+  donation_date: string;
+  receiving_account_id?: string | null;
+  deleted_at?: string | null;
+}
+
+export interface FundExpenseInput {
+  amount: number | string;
+  expense_date: string;
+  paid_from_account_id?: string | null;
+  deleted_at?: string | null;
+}
+
+export interface AccountFundBalanceSummary {
+  accountId: string;
+  accountName: string;
+  accountType: 'cash' | 'bank';
+  bankName: string | null;
+  accountNumberMask: string | null;
+  isActive: boolean;
+  hasOpeningRecord: boolean;
+  baseOpeningBalance: number;
+  baseOpeningDate: string | null;
+  openingNotes: string | null;
+  isBeforeOpeningDate: boolean;
+  openingBalance: number;
+  periodCollections: number;
+  periodExpenses: number;
+  netMovement: number;
+  closingBalance: number;
+}
+
+export interface ChurchFundBalancesSummary {
+  accounts: AccountFundBalanceSummary[];
+  totals: {
+    openingBalance: number;
+    collections: number;
+    expenses: number;
+    netMovement: number;
+    closingBalance: number;
+  };
+  hasAnyOpeningRecord: boolean;
+  earliestOpeningDate: string | null;
+}
+
+export function getEarliestOpeningBalanceDate(
+  openingBalances: AccountOpeningBalanceInput[]
+): string | null {
+  let earliest: string | null = null;
+  for (const row of openingBalances || []) {
+    const dt = (row.opening_date || '').slice(0, 10);
+    if (!isStrictCalendarIsoDate(dt)) continue;
+    if (!earliest || dt < earliest) {
+      earliest = dt;
+    }
+  }
+  return earliest;
+}
+
+/**
+ * Computes opening, period collections/expenses, and closing/current fund balances per receiving account
+ * with automatic carry-forward across Indian Financial Years after each account's opening_date.
+ */
+export function computeAccountFundBalances(params: {
+  accounts: FundAccountInput[];
+  openingBalances: AccountOpeningBalanceInput[];
+  donations: FundDonationInput[];
+  expenses: FundExpenseInput[];
+  periodStart: string;
+  periodEnd: string;
+}): ChurchFundBalancesSummary {
+  const { accounts, openingBalances, donations, expenses, periodStart, periodEnd } = params;
+
+  const openingMap = new Map<string, AccountOpeningBalanceInput>();
+  for (const ob of openingBalances || []) {
+    if (ob.receiving_account_id) {
+      openingMap.set(ob.receiving_account_id, ob);
+    }
+  }
+
+  const activeDonationsByAccount = new Map<string, Array<{ date: string; amount: number }>>();
+  for (const d of donations || []) {
+    if (d.deleted_at || !d.receiving_account_id) continue;
+    const dateKey = (d.donation_date || '').slice(0, 10);
+    if (!dateKey) continue;
+    const amt = Number(d.amount) || 0;
+    const list = activeDonationsByAccount.get(d.receiving_account_id) || [];
+    list.push({ date: dateKey, amount: amt });
+    activeDonationsByAccount.set(d.receiving_account_id, list);
+  }
+
+  const activeExpensesByAccount = new Map<string, Array<{ date: string; amount: number }>>();
+  for (const e of expenses || []) {
+    if (e.deleted_at || !e.paid_from_account_id) continue;
+    const dateKey = (e.expense_date || '').slice(0, 10);
+    if (!dateKey) continue;
+    const amt = Number(e.amount) || 0;
+    const list = activeExpensesByAccount.get(e.paid_from_account_id) || [];
+    list.push({ date: dateKey, amount: amt });
+    activeExpensesByAccount.set(e.paid_from_account_id, list);
+  }
+
+  const sortedAccounts = [...(accounts || [])].sort((a, b) =>
+    (a.account_name || '').localeCompare(b.account_name || '', undefined, { sensitivity: 'base' })
+  );
+
+  const accountSummaries: AccountFundBalanceSummary[] = [];
+  let totalOpening = 0;
+  let totalCollections = 0;
+  let totalExpenses = 0;
+  let totalClosing = 0;
+
+  for (const acc of sortedAccounts) {
+    const ob = openingMap.get(acc.id);
+    const hasOpeningRecord = Boolean(ob);
+    const baseOpeningBalance = ob ? roundCurrency(Number(ob.opening_balance) || 0) : 0;
+    const baseOpeningDate = ob?.opening_date ? ob.opening_date.slice(0, 10) : null;
+    const accDonations = activeDonationsByAccount.get(acc.id) || [];
+    const accExpenses = activeExpensesByAccount.get(acc.id) || [];
+
+    let openingBalance = 0;
+    let periodCollections = 0;
+    let periodExpenses = 0;
+    let isBeforeOpeningDate = false;
+
+    if (!hasOpeningRecord || !baseOpeningDate) {
+      for (const d of accDonations) {
+        if (d.date >= periodStart && d.date <= periodEnd) {
+          periodCollections += d.amount;
+        }
+      }
+      for (const e of accExpenses) {
+        if (e.date >= periodStart && e.date <= periodEnd) {
+          periodExpenses += e.amount;
+        }
+      }
+    } else if (periodEnd < baseOpeningDate) {
+      isBeforeOpeningDate = true;
+      for (const d of accDonations) {
+        if (d.date >= periodStart && d.date <= periodEnd) {
+          periodCollections += d.amount;
+        }
+      }
+      for (const e of accExpenses) {
+        if (e.date >= periodStart && e.date <= periodEnd) {
+          periodExpenses += e.amount;
+        }
+      }
+    } else if (baseOpeningDate <= periodStart) {
+      let priorInflows = 0;
+      let priorOutflows = 0;
+      for (const d of accDonations) {
+        if (d.date >= baseOpeningDate && d.date < periodStart) {
+          priorInflows += d.amount;
+        } else if (d.date >= periodStart && d.date <= periodEnd) {
+          periodCollections += d.amount;
+        }
+      }
+      for (const e of accExpenses) {
+        if (e.date >= baseOpeningDate && e.date < periodStart) {
+          priorOutflows += e.amount;
+        } else if (e.date >= periodStart && e.date <= periodEnd) {
+          periodExpenses += e.amount;
+        }
+      }
+      openingBalance = roundCurrency(baseOpeningBalance + priorInflows - priorOutflows);
+    } else {
+      // baseOpeningDate sits inside [periodStart, periodEnd]
+      openingBalance = baseOpeningBalance;
+      for (const d of accDonations) {
+        if (d.date >= baseOpeningDate && d.date <= periodEnd) {
+          periodCollections += d.amount;
+        }
+      }
+      for (const e of accExpenses) {
+        if (e.date >= baseOpeningDate && e.date <= periodEnd) {
+          periodExpenses += e.amount;
+        }
+      }
+    }
+
+    openingBalance = roundCurrency(openingBalance);
+    periodCollections = roundCurrency(periodCollections);
+    periodExpenses = roundCurrency(periodExpenses);
+    const netMovement = roundCurrency(periodCollections - periodExpenses);
+    const closingBalance = roundCurrency(openingBalance + netMovement);
+
+    totalOpening += openingBalance;
+    totalCollections += periodCollections;
+    totalExpenses += periodExpenses;
+    totalClosing += closingBalance;
+
+    accountSummaries.push({
+      accountId: acc.id,
+      accountName: acc.account_name,
+      accountType: acc.account_type,
+      bankName: acc.bank_name ?? null,
+      accountNumberMask: acc.account_number_mask ?? null,
+      isActive: acc.is_active !== false,
+      hasOpeningRecord,
+      baseOpeningBalance,
+      baseOpeningDate,
+      openingNotes: ob?.notes ?? null,
+      isBeforeOpeningDate,
+      openingBalance,
+      periodCollections,
+      periodExpenses,
+      netMovement,
+      closingBalance,
+    });
+  }
+
+  return {
+    accounts: accountSummaries,
+    totals: {
+      openingBalance: roundCurrency(totalOpening),
+      collections: roundCurrency(totalCollections),
+      expenses: roundCurrency(totalExpenses),
+      netMovement: roundCurrency(totalCollections - totalExpenses),
+      closingBalance: roundCurrency(totalClosing),
+    },
+    hasAnyOpeningRecord: openingBalances.length > 0,
+    earliestOpeningDate: getEarliestOpeningBalanceDate(openingBalances),
   };
 }
 

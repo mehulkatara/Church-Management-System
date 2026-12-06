@@ -10,8 +10,9 @@ import {
   validateDateOfBirth,
   validateGender,
   GENDER_LABELS,
+  buildChurchHostLabel,
 } from '../../lib/domain-logic';
-import { getPreviewChurches } from '../../lib/church-slug';
+import { getPreviewChurches, getConfiguredRootDomain } from '../../lib/church-slug';
 import {
   fetchGooglePeopleProfile,
   normalizeIndianPhoneCandidate,
@@ -580,7 +581,16 @@ export const CompleteProfileScreen: React.FC<CompleteProfileScreenProps> = ({
               {scopedChurch && (
                 <span className="text-[10px] font-mono text-sky-400 flex items-center gap-1">
                   <Lock className="w-3 h-3" />
-                  <span>Locked via /{scopedChurch.slug}</span>
+                  <span>
+                    Locked via{' '}
+                    {typeof window !== 'undefined'
+                      ? buildChurchHostLabel(
+                          window.location.href,
+                          scopedChurch.slug,
+                          getConfiguredRootDomain()
+                        )
+                      : scopedChurch.slug}
+                  </span>
                 </span>
               )}
             </div>

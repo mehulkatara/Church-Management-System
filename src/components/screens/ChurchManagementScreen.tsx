@@ -5,7 +5,8 @@ import type { Church } from '../../types/database';
 import {
   buildAutoReceiptPrefix,
   buildChurchMemberPrefix,
-  buildChurchPortalUrl,
+  buildChurchSubdomainUrl,
+  getRootDomainSuffix,
   formatIndianMobileInput,
   normalizeChurchCodeInput,
   normalizeChurchSlugInput,
@@ -17,6 +18,7 @@ import {
   getPreviewChurches,
   savePreviewChurches,
   checkChurchSlugAvailability,
+  getConfiguredRootDomain,
 } from '../../lib/church-slug';
 import { Modal } from '../common/Modals';
 import {
@@ -54,7 +56,9 @@ export const ChurchManagementScreen: React.FC = () => {
   const [editSlugError, setEditSlugError] = useState<string | null>(null);
   const [isSavingEditSlug, setIsSavingEditSlug] = useState(false);
 
-  const origin = typeof window !== 'undefined' ? window.location.origin : '';
+  const currentHref = typeof window !== 'undefined' ? window.location.href : '';
+  const configuredRootDomain = getConfiguredRootDomain();
+  const domainSuffix = getRootDomainSuffix(currentHref, configuredRootDomain);
 
   const fetchChurches = async () => {
     if (!supabase) {
@@ -70,7 +74,7 @@ export const ChurchManagementScreen: React.FC = () => {
   }, []);
 
   const handleCopyChurchLink = async (church: Church) => {
-    const url = buildChurchPortalUrl(origin, church.slug);
+    const url = buildChurchSubdomainUrl(currentHref, church.slug, configuredRootDomain);
     try {
       await navigator.clipboard.writeText(url);
       setCopiedChurchId(church.id);
@@ -312,12 +316,12 @@ export const ChurchManagementScreen: React.FC = () => {
                 )}
               </div>
 
-              {/* Dedicated Church URL Bar */}
+              {/* Dedicated Church Subdomain URL Bar */}
               <div className="pt-2 border-t border-slate-800/80 space-y-2">
                 <div className="flex items-center justify-between gap-2 text-xs">
                   <span className="text-slate-400 flex items-center gap-1.5">
                     <Link2 className="w-3.5 h-3.5 text-sky-400 shrink-0" />
-                    <span>Dedicated Sign-In URL</span>
+                    <span>Dedicated Subdomain URL</span>
                   </span>
                   <div className="flex items-center gap-1.5 shrink-0">
                     <button
@@ -330,7 +334,7 @@ export const ChurchManagementScreen: React.FC = () => {
                       className="text-[11px] text-slate-300 hover:text-white bg-slate-800 hover:bg-slate-700 px-2 py-1 rounded-lg border border-slate-700 flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap shrink-0"
                     >
                       <Edit3 className="w-3 h-3" />
-                      <span>Edit Slug</span>
+                      <span>Edit Subdomain</span>
                     </button>
                     <button
                       type="button"
@@ -347,7 +351,7 @@ export const ChurchManagementScreen: React.FC = () => {
                   </div>
                 </div>
                 <div className="px-2.5 py-1.5 bg-slate-950 border border-slate-800 rounded-lg font-mono text-[11px] text-sky-300 truncate">
-                  {buildChurchPortalUrl(origin, church.slug)}
+                  {buildChurchSubdomainUrl(currentHref, church.slug, configuredRootDomain)}
                 </div>
               </div>
 
@@ -449,16 +453,13 @@ export const ChurchManagementScreen: React.FC = () => {
 
             <div>
               <label className="block text-slate-300 font-medium mb-1">
-                Custom URL Slug <span className="text-red-400">*</span>
+                Church Subdomain <span className="text-red-400">*</span>
               </label>
               <div
                 className={`flex items-stretch bg-slate-950 border ${
                   fieldErrors.slug ? 'border-red-500' : 'border-slate-700'
                 } rounded-xl overflow-hidden focus-within:border-sky-500`}
               >
-                <span className="px-3 py-2 bg-slate-900 border-r border-slate-800 text-slate-400 font-mono flex items-center select-none">
-                  /
-                </span>
                 <input
                   type="text"
                   value={slug}
@@ -471,14 +472,21 @@ export const ChurchManagementScreen: React.FC = () => {
                   }}
                   required
                   placeholder="e.g. grace-bethel"
-                  className="flex-1 bg-transparent px-3 py-2 text-white font-mono focus:outline-none"
+                  className="flex-1 min-w-0 bg-transparent px-3 py-2 text-white font-mono focus:outline-none"
                 />
+                <span className="px-3 py-2 bg-slate-900 border-l border-slate-800 text-slate-400 font-mono flex items-center select-none truncate max-w-[55%]">
+                  {domainSuffix}
+                </span>
               </div>
               {fieldErrors.slug ? (
                 <p className="text-[11px] text-red-400 mt-1">{fieldErrors.slug}</p>
               ) : (
                 <p className="text-[11px] text-slate-500 mt-1 font-mono truncate">
-                  {buildChurchPortalUrl(origin, slug || 'church-slug')}
+                  {buildChurchSubdomainUrl(
+                    currentHref,
+                    slug || 'church-subdomain',
+                    configuredRootDomain
+                  )}
                 </p>
               )}
             </div>
@@ -597,12 +605,12 @@ export const ChurchManagementScreen: React.FC = () => {
         </Modal>
       )}
 
-      {/* EDIT CHURCH URL SLUG MODAL */}
+      {/* EDIT CHURCH SUBDOMAIN MODAL */}
       {editingChurch && (
         <Modal
           isOpen={Boolean(editingChurch)}
           onClose={() => setEditingChurch(null)}
-          title={`Edit URL Slug — ${editingChurch.name}`}
+          title={`Edit Subdomain — ${editingChurch.name}`}
           maxWidth="md"
         >
           <form onSubmit={handleSaveEditedSlug} className="space-y-4 text-xs">
@@ -614,12 +622,9 @@ export const ChurchManagementScreen: React.FC = () => {
 
             <div>
               <label className="block text-slate-300 font-medium mb-1">
-                Custom URL Slug <span className="text-red-400">*</span>
+                Church Subdomain <span className="text-red-400">*</span>
               </label>
               <div className="flex items-stretch bg-slate-950 border border-slate-700 rounded-xl overflow-hidden focus-within:border-sky-500">
-                <span className="px-3 py-2 bg-slate-900 border-r border-slate-800 text-slate-400 font-mono flex items-center select-none">
-                  /
-                </span>
                 <input
                   type="text"
                   value={editSlugValue}
@@ -629,11 +634,19 @@ export const ChurchManagementScreen: React.FC = () => {
                   }}
                   required
                   placeholder="grace-bethel"
-                  className="flex-1 bg-transparent px-3 py-2 text-white font-mono focus:outline-none"
+                  className="flex-1 min-w-0 bg-transparent px-3 py-2 text-white font-mono focus:outline-none"
                 />
+                <span className="px-3 py-2 bg-slate-900 border-l border-slate-800 text-slate-400 font-mono flex items-center select-none truncate max-w-[55%]">
+                  {domainSuffix}
+                </span>
               </div>
               <p className="text-[11px] text-slate-400 mt-1.5 font-mono truncate">
-                Live link: {buildChurchPortalUrl(origin, editSlugValue || editingChurch.slug)}
+                Live link:{' '}
+                {buildChurchSubdomainUrl(
+                  currentHref,
+                  editSlugValue || editingChurch.slug,
+                  configuredRootDomain
+                )}
               </p>
             </div>
 
@@ -650,7 +663,7 @@ export const ChurchManagementScreen: React.FC = () => {
                 disabled={isSavingEditSlug}
                 className="px-3.5 py-1.5 bg-sky-600 hover:bg-sky-500 text-white font-semibold rounded-lg cursor-pointer"
               >
-                {isSavingEditSlug ? 'Saving...' : 'Save URL Slug'}
+                {isSavingEditSlug ? 'Saving...' : 'Save Subdomain'}
               </button>
             </div>
           </form>

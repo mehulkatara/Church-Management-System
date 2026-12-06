@@ -72,3 +72,11 @@ VALUES
   ('e2000000-0000-0000-0000-000000000002', 'a2000000-0000-0000-0000-000000000002', 'Ministry Supplies', true),
   ('e2000000-0000-0000-0000-000000000003', 'a2000000-0000-0000-0000-000000000002', 'Charity & Relief', true)
 ON CONFLICT (id) DO NOTHING;
+
+-- 7. Insert Sample Account Opening Balances (FY 2026-27 Start)
+INSERT INTO public.account_opening_balances (church_id, receiving_account_id, opening_balance, opening_date, notes)
+VALUES
+  ('a1000000-0000-0000-0000-000000000001', 'b1000000-0000-0000-0000-000000000001', 15000.00, '2026-04-01', 'Opening petty cash on hand'),
+  ('a1000000-0000-0000-0000-000000000001', 'b1000000-0000-0000-0000-000000000002', 125000.00, '2026-04-01', 'Carried forward from FY 2025-26'),
+  ('a1000000-0000-0000-0000-000000000001', 'b1000000-0000-0000-0000-000000000003', 350000.00, '2026-04-01', 'Dedicated sanctuary construction reserve')
+ON CONFLICT (receiving_account_id) DO NOTHING;

@@ -21,6 +21,7 @@ import {
   revokeMemberShareLink,
 } from '../../lib/member-share-links';
 import { shortenMemberPortalUrl } from '../../lib/url-shortener';
+import { getConfiguredRootDomain } from '../../lib/church-slug';
 import { ReasonModal, Modal } from '../common/Modals';
 import { VillageCityInput } from '../common/VillageCityInput';
 import {
@@ -429,8 +430,13 @@ export const MembersScreen: React.FC = () => {
         },
       });
       setLatestShareLink(link);
-      const origin = typeof window !== 'undefined' ? window.location.origin : '';
-      const fullPortalUrl = buildMemberPortalUrl(origin, rawToken);
+      const currentHref = typeof window !== 'undefined' ? window.location.href : '';
+      const fullPortalUrl = buildMemberPortalUrl(
+        currentHref,
+        rawToken,
+        activeChurch.slug,
+        getConfiguredRootDomain()
+      );
 
       setIsShorteningShareUrl(true);
       const shortenRes = await shortenMemberPortalUrl({

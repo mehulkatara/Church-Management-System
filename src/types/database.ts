@@ -130,6 +130,18 @@ export interface ReceivingAccount {
   created_at: string;
 }
 
+export interface AccountOpeningBalance {
+  id: string;
+  church_id: string;
+  receiving_account_id: string;
+  opening_balance: number;
+  opening_date: string;
+  notes: string | null;
+  created_at: string;
+  updated_at: string;
+  updated_by: string | null;
+}
+
 export interface Expense {
   id: string;
   church_id: string;

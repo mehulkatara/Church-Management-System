@@ -12,8 +12,9 @@ import type {
 } from '../types/database';
 import {
   getHighestChurchRole,
-  extractChurchSlugFromPath,
-  buildChurchPortalUrl,
+  extractChurchSubdomainFromHost,
+  buildChurchSubdomainUrl,
+  buildRootAppUrl,
   canSwitchActiveChurch,
   DEFAULT_LEADERBOARD_PREFERENCES,
   normalizeLeaderboardPreferences,
@@ -26,9 +27,7 @@ import {
 import {
   DEFAULT_PREVIEW_CHURCHES,
   resolveActiveChurchBySlug,
-  persistScopedChurchSlug,
-  consumeOAuthScopedChurchSlug,
-  SCOPED_CHURCH_SLUG_SESSION_KEY,
+  getConfiguredRootDomain,
 } from '../lib/church-slug';
 
 interface AuthContextType {
@@ -96,9 +95,8 @@ export const AuthProvider: React.FC<{
   const [scopedChurch, setScopedChurch] = useState<Church | null>(null);
   const [isScopedChurchLoading, setIsScopedChurchLoading] = useState<boolean>(() => {
     if (typeof window === 'undefined') return false;
-    return (
-      !isKnownNonChurchRoute(window.location.pathname) ||
-      Boolean(window.sessionStorage.getItem(SCOPED_CHURCH_SLUG_SESSION_KEY))
+    return Boolean(
+      extractChurchSubdomainFromHost(window.location.href, getConfiguredRootDomain())
     );
   });
   const [userRequests, setUserRequests] = useState<AccessRequest[]>([]);
@@ -110,31 +108,25 @@ export const AuthProvider: React.FC<{
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
 
-  // Resolve church scope from root /<slug> URL or persisted OAuth/session handoff
+  // Resolve church scope from subdomain hostname (e.g. grace-bethel.example.com)
+  // Legacy /<slug> path URLs are completely removed and normalized back to "/".
   useEffect(() => {
     let isCancelled = false;
 
     const resolveScope = async () => {
       const currentPath =
         pathname || (typeof window !== 'undefined' ? window.location.pathname : '/');
-      const isCandidateOrUnknownRoute = !isKnownNonChurchRoute(currentPath);
-      const pathSlug = extractChurchSlugFromPath(currentPath);
-
-      if (isCandidateOrUnknownRoute && !pathSlug) {
-        // Legacy /c/<slug>, multi-segment, reserved, or malformed path -> silently redirect to standard login
-        persistScopedChurchSlug(null);
-        if (!isCancelled) {
-          setScopedChurch(null);
-          setIsScopedChurchLoading(false);
-          if (onReplacePath) onReplacePath('/');
-        }
-        return;
+      if (!isKnownNonChurchRoute(currentPath) && onReplacePath) {
+        onReplacePath('/');
       }
 
-      const fallbackSlug = !isCandidateOrUnknownRoute ? consumeOAuthScopedChurchSlug() : null;
-      const targetSlug = pathSlug || fallbackSlug;
+      const configuredRoot = getConfiguredRootDomain();
+      const subdomainSlug =
+        typeof window !== 'undefined'
+          ? extractChurchSubdomainFromHost(window.location.href, configuredRoot)
+          : null;
 
-      if (!targetSlug) {
+      if (!subdomainSlug) {
         if (!isCancelled) {
           setScopedChurch(null);
           setIsScopedChurchLoading(false);
@@ -143,30 +135,32 @@ export const AuthProvider: React.FC<{
       }
 
       if (!isCancelled) setIsScopedChurchLoading(true);
-      const resolved = await resolveActiveChurchBySlug(targetSlug);
+      const resolved = await resolveActiveChurchBySlug(subdomainSlug);
 
       if (isCancelled) return;
 
       if (resolved) {
-        persistScopedChurchSlug(resolved.slug, false);
         setScopedChurch(resolved);
-        // Restore canonical /<slug> path if returned to "/" after OAuth redirect
-        if (!isCandidateOrUnknownRoute && onReplacePath && currentPath === '/') {
-          onReplacePath(`/${resolved.slug}`);
-        }
       } else {
-        // Unrecognized or inactive church slug -> silently redirect to standard multi-church login
-        persistScopedChurchSlug(null);
         setScopedChurch(null);
-        if (isCandidateOrUnknownRoute && onReplacePath) {
-          onReplacePath('/');
+        // Unrecognized or inactive church subdomain -> redirect to root multi-church domain
+        if (typeof window !== 'undefined') {
+          const rootUrl = buildRootAppUrl(window.location.href, configuredRoot);
+          try {
+            if (new URL(rootUrl).origin !== window.location.origin) {
+              window.location.replace(rootUrl);
+              return;
+            }
+          } catch {
+            // ignore invalid origin comparisons
+          }
         }
       }
 
       setIsScopedChurchLoading(false);
     };
 
-    resolveScope();
+    void resolveScope();
     return () => {
       isCancelled = true;
     };
@@ -901,7 +895,7 @@ export const AuthProvider: React.FC<{
     return getHighestChurchRole(approvedRoles);
   }, [isPlatformAdmin, activeChurch, churchAccessList]);
 
-  // Church switching is exclusively allowed for Platform Admins; other roles navigate via dedicated /<slug> links
+  // Church switching is exclusively allowed for Platform Admins; other roles navigate via dedicated subdomain links
   const isChurchLocked = useMemo<boolean>(() => {
     return !canSwitchActiveChurch(activeRole, isPlatformAdmin);
   }, [activeRole, isPlatformAdmin]);
@@ -923,25 +917,17 @@ export const AuthProvider: React.FC<{
       );
       if (scopedChurch && scopedChurch.id === updatedChurch.id) {
         setScopedChurch(updatedChurch);
-        persistScopedChurchSlug(updatedChurch.slug, false);
-        if (onReplacePath && extractChurchSlugFromPath(pathname) !== null) {
-          onReplacePath(`/${updatedChurch.slug}`);
-        }
       }
       if (activeChurch && activeChurch.id === updatedChurch.id) {
         setActiveChurch(updatedChurch);
       }
     },
-    [scopedChurch, activeChurch, onReplacePath, pathname]
+    [scopedChurch, activeChurch]
   );
 
   const clearScopedChurch = useCallback(() => {
-    persistScopedChurchSlug(null);
     setScopedChurch(null);
-    if (onReplacePath && extractChurchSlugFromPath(pathname) !== null) {
-      onReplacePath('/');
-    }
-  }, [onReplacePath, pathname]);
+  }, []);
 
   const canReviewAccessApprovals = useMemo<boolean>(() => {
     if (!activeChurch || !user) return false;
@@ -1113,7 +1099,6 @@ export const AuthProvider: React.FC<{
     try {
       localStorage.removeItem('cms_oauth_user');
       localStorage.removeItem('cms_oauth_session');
-      localStorage.removeItem('cms_oauth_scoped_church_slug');
     } catch {
       // ignore
     }
@@ -1133,12 +1118,6 @@ export const AuthProvider: React.FC<{
     setAuthorizedChurches([]);
     setUserRequests([]);
     setChurchPendingRequests([]);
-
-    // Keep user on /<slug> branded login page if they signed out from a church link
-    if (scopedChurch && onReplacePath) {
-      persistScopedChurchSlug(scopedChurch.slug, false);
-      onReplacePath(`/${scopedChurch.slug}`);
-    }
   };
 
   // Active request: prefer matching scopedChurch when entered via church-specific link
@@ -1289,4 +1268,4 @@ export const useAuth = () => {
   return context;
 };
 
-export { buildChurchPortalUrl };
+export { buildChurchSubdomainUrl };

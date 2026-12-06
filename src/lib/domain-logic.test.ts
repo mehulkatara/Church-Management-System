@@ -564,8 +564,13 @@ import {
   normalizeChurchSlugInput,
   suggestChurchSlug,
   validateChurchSlug,
-  extractChurchSlugFromPath,
-  buildChurchPortalUrl,
+  normalizeRootDomain,
+  resolveRootDomainFromHost,
+  extractChurchSubdomainFromHost,
+  buildChurchSubdomainUrl,
+  buildChurchHostLabel,
+  getRootDomainSuffix,
+  buildRootAppUrl,
   buildChurchMemberPrefix,
   computeNextChurchMemberNumber,
   normalizeChurchCodeInput,
@@ -587,18 +592,29 @@ test('All church staff including Collector can manage single-use member share li
   assert.equal(checkRolePermission('none', 'manage_member_share_links').allowed, false);
 });
 
-test('Member portal URL and WhatsApp link builder behave consistently', () => {
-  const url = buildMemberPortalUrl('https://church.example.com/', 'abc123token');
-  assert.equal(url, 'https://church.example.com/member-portal?token=abc123token');
+test('Member portal URL and WhatsApp link builder behave consistently (root & church-subdomain scoped)', () => {
+  const url = buildMemberPortalUrl('https://example.com/', 'abc123token');
+  assert.equal(url, 'https://example.com/member-portal?token=abc123token');
+
+  const scopedUrl = buildMemberPortalUrl('https://example.com/', 'abc123token', 'Grace Bethel');
+  assert.equal(scopedUrl, 'https://grace-bethel.example.com/member-portal?token=abc123token');
+
+  const scopedFromSubdomain = buildMemberPortalUrl(
+    'https://bethel.example.com/members',
+    'tok 99',
+    'grace-bethel'
+  );
+  assert.equal(scopedFromSubdomain, 'https://grace-bethel.example.com/member-portal?token=tok%2099');
 
   const waWithPhone = buildMemberShareWhatsAppUrl({
     phone: '9840012345',
     memberName: 'Mary Joseph',
     churchName: 'Grace Bethel Church',
-    portalUrl: url,
+    portalUrl: scopedUrl,
   });
   assert.match(waWithPhone, /^https:\/\/wa\.me\/919840012345\?text=/);
   assert.match(decodeURIComponent(waWithPhone), /single-use/i);
+  assert.match(decodeURIComponent(waWithPhone), /https:\/\/grace-bethel\.example\.com\/member-portal/);
 
   const waNoPhone = buildMemberShareWhatsAppUrl({
     phone: null,
@@ -609,7 +625,7 @@ test('Member portal URL and WhatsApp link builder behave consistently', () => {
   assert.match(waNoPhone, /^https:\/\/wa\.me\/\?text=/);
 });
 
-test('Church URL slug normalization, validation, path parsing, and portal URL generation work accurately', () => {
+test('Church subdomain normalization, DNS validation, host parsing, and subdomain URL generation work accurately', () => {
   assert.equal(normalizeChurchSlugInput('  Grace Bethel -- Chennai '), 'grace-bethel-chennai-');
   assert.equal(suggestChurchSlug('  Grace Bethel, Chennai! '), 'grace-bethel-chennai');
   assert.equal(suggestChurchSlug('GBC_CHN'), 'gbc-chn');
@@ -618,24 +634,66 @@ test('Church URL slug normalization, validation, path parsing, and portal URL ge
   assert.equal(validSlug.valid, true);
   assert.equal(validSlug.normalized, 'grace-bethel');
 
+  // DNS label max 63 characters
+  assert.equal(validateChurchSlug('a'.repeat(63)).valid, true);
+  assert.equal(normalizeChurchSlugInput('a'.repeat(70)).length, 63);
   assert.equal(validateChurchSlug('a').valid, false);
-  assert.equal(validateChurchSlug('member-portal').valid, false);
-  assert.equal(validateChurchSlug('login').valid, false);
-  assert.equal(validateChurchSlug('auth').valid, false);
-  assert.equal(validateChurchSlug('assets').valid, false);
 
-  assert.equal(extractChurchSlugFromPath('/grace-bethel'), 'grace-bethel');
-  assert.equal(extractChurchSlugFromPath('/Grace-Bethel/'), 'grace-bethel');
-  assert.equal(extractChurchSlugFromPath('/c/grace-bethel'), null);
-  assert.equal(extractChurchSlugFromPath('/c'), null);
-  assert.equal(extractChurchSlugFromPath('/home'), null);
-  assert.equal(extractChurchSlugFromPath('/login'), null);
-  assert.equal(extractChurchSlugFromPath('/a'), null);
+  // Reserved routes & reserved DNS subdomain labels must be rejected
+  for (const reserved of ['www', 'app', 'admin', 'cdn', 'mail', 'portal', 'dashboard', 'member-portal', 'login', 'auth']) {
+    assert.equal(validateChurchSlug(reserved).valid, false, `Expected "${reserved}" to be reserved`);
+  }
 
+  // Root domain normalization & resolution
+  assert.equal(normalizeRootDomain('https://www.example.com/login'), 'example.com');
+  assert.equal(resolveRootDomainFromHost('https://grace-bethel.example.com/'), 'example.com');
+  assert.equal(resolveRootDomainFromHost('https://grace-bethel.church.co.in/'), 'church.co.in');
+  assert.equal(resolveRootDomainFromHost('https://my-app.pages.dev/'), 'my-app.pages.dev');
+  assert.equal(resolveRootDomainFromHost('https://grace-bethel.my-app.pages.dev/'), 'my-app.pages.dev');
   assert.equal(
-    buildChurchPortalUrl('https://church.example.com/', 'Grace Bethel'),
-    'https://church.example.com/grace-bethel'
+    resolveRootDomainFromHost('https://church-management-system.mehulkatara.workers.dev/'),
+    'church-management-system.mehulkatara.workers.dev'
   );
+  assert.equal(resolveRootDomainFromHost('http://bethel.localhost:3000/'), 'localhost');
+
+  // Subdomain extraction rejects root, www, multi-level sub-subdomains, IPs, and reserved names
+  assert.equal(extractChurchSubdomainFromHost('https://grace-bethel.example.com/'), 'grace-bethel');
+  assert.equal(extractChurchSubdomainFromHost('https://Grace-Bethel.example.com/login'), 'grace-bethel');
+  assert.equal(extractChurchSubdomainFromHost('https://example.com/grace-bethel'), null);
+  assert.equal(extractChurchSubdomainFromHost('https://www.example.com/'), null);
+  assert.equal(extractChurchSubdomainFromHost('https://app.example.com/'), null);
+  assert.equal(extractChurchSubdomainFromHost('https://a.b.example.com/'), null);
+  assert.equal(extractChurchSubdomainFromHost('https://127.0.0.1:3000/'), null);
+  assert.equal(extractChurchSubdomainFromHost('https://my-app.pages.dev/'), null);
+  assert.equal(extractChurchSubdomainFromHost('https://church-management-system.mehulkatara.workers.dev/'), null);
+  assert.equal(extractChurchSubdomainFromHost('https://bethel.my-app.pages.dev/'), 'bethel');
+  assert.equal(extractChurchSubdomainFromHost('http://bethel.localhost:3000/'), 'bethel');
+  assert.equal(
+    extractChurchSubdomainFromHost('https://bethel.portal.custom.org/', 'portal.custom.org'),
+    'bethel'
+  );
+
+  // Subdomain URL, host label, suffix, and root app URL builders
+  assert.equal(
+    buildChurchSubdomainUrl('https://example.com/', 'Grace Bethel'),
+    'https://grace-bethel.example.com'
+  );
+  assert.equal(
+    buildChurchSubdomainUrl('https://bethel.example.com/donations', 'Grace Bethel'),
+    'https://grace-bethel.example.com'
+  );
+  assert.equal(
+    buildChurchSubdomainUrl('http://localhost:3000/', 'bethel'),
+    'http://bethel.localhost:3000'
+  );
+  assert.equal(
+    buildChurchSubdomainUrl('https://127.0.0.1:3000/', 'bethel', 'example.com'),
+    'https://bethel.example.com:3000'
+  );
+  assert.equal(buildChurchHostLabel('https://example.com/', 'Grace Bethel'), 'grace-bethel.example.com');
+  assert.equal(getRootDomainSuffix('https://bethel.example.com/'), '.example.com');
+  assert.equal(buildRootAppUrl('https://bethel.example.com/login'), 'https://example.com/');
+  assert.equal(buildRootAppUrl('http://bethel.localhost:3000/'), 'http://localhost:3000/');
 });
 
 test('Church-code-prefixed new member IDs start at 1, use uppercase prefix, preserve legacy M-0001, and expand cleanly', () => {
@@ -1803,5 +1861,200 @@ test('getWeeklyActiveMemberBirthdays filters active members in Mon-Sun window, c
   assert.equal(leapRes.birthdays[0].birthdayIso, '2026-02-28');
   assert.equal(leapRes.birthdays[0].turningAge, 26);
 });
+
+import {
+  validateAccountOpeningBalanceInput,
+  getEarliestOpeningBalanceDate,
+  computeAccountFundBalances,
+} from './domain-logic';
+
+test('validateAccountOpeningBalanceInput validates non-negative amounts, comma formatting, calendar dates, and fallbacks', () => {
+  const validComma = validateAccountOpeningBalanceInput({
+    openingBalance: '1,25,000.50',
+    openingDate: '2026-04-01',
+    notes: '  Brought forward from FY 2025-26 ledger  ',
+  });
+  assert.equal(validComma.valid, true);
+  assert.deepEqual(validComma.normalized, {
+    opening_balance: 125000.5,
+    opening_date: '2026-04-01',
+    notes: 'Brought forward from FY 2025-26 ledger',
+  });
+
+  // Blank or zero opening balance uses defaultOpeningDate fallback and normalizes to 0
+  const zeroDefault = validateAccountOpeningBalanceInput({
+    openingBalance: '',
+    openingDate: '',
+    defaultOpeningDate: '2026-04-01',
+  });
+  assert.equal(zeroDefault.valid, true);
+  assert.equal(zeroDefault.normalized.opening_balance, 0);
+  assert.equal(zeroDefault.normalized.opening_date, '2026-04-01');
+  assert.equal(zeroDefault.normalized.notes, null);
+
+  // Rejects negative amounts
+  const neg = validateAccountOpeningBalanceInput({
+    openingBalance: -500,
+    openingDate: '2026-04-01',
+  });
+  assert.equal(neg.valid, false);
+  assert.match(neg.error || '', /negative/i);
+
+  // Rejects non-numeric strings
+  const badText = validateAccountOpeningBalanceInput({
+    openingBalance: 'abc',
+    openingDate: '2026-04-01',
+  });
+  assert.equal(badText.valid, false);
+
+  // Rejects impossible calendar dates (Feb 30)
+  const badDate = validateAccountOpeningBalanceInput({
+    openingBalance: 1000,
+    openingDate: '2026-02-30',
+  });
+  assert.equal(badDate.valid, false);
+  assert.match(badDate.error || '', /valid opening balance date/i);
+
+  // Rejects overflow above NUMERIC(14,2)
+  const overflow = validateAccountOpeningBalanceInput({
+    openingBalance: '1000000000000',
+    openingDate: '2026-04-01',
+  });
+  assert.equal(overflow.valid, false);
+});
+
+test('computeAccountFundBalances handles no-opening accounts, same-FY, cross-FY carry-forward, historical FY, mid-FY cutover, and soft-deleted rows', () => {
+  const accounts = [
+    { id: 'acc-cash', account_name: 'General Cash', account_type: 'cash' as const, is_active: true },
+    { id: 'acc-bank', account_name: 'SBI Trust Bank', account_type: 'bank' as const, bank_name: 'SBI', account_number_mask: '•••• 1234', is_active: true },
+    { id: 'acc-mid', account_name: 'Building Fund', account_type: 'bank' as const, is_active: true },
+    { id: 'acc-none', account_name: 'Unconfigured Petty Cash', account_type: 'cash' as const, is_active: true },
+  ];
+
+  const openingBalances = [
+    { receiving_account_id: 'acc-cash', opening_balance: 15000, opening_date: '2026-04-01', notes: 'Cash box count' },
+    { receiving_account_id: 'acc-bank', opening_balance: 125000, opening_date: '2026-04-01', notes: null },
+    { receiving_account_id: 'acc-mid', opening_balance: 50000, opening_date: '2026-10-01', notes: 'Mid-year audit cutover' },
+  ];
+
+  assert.equal(getEarliestOpeningBalanceDate(openingBalances), '2026-04-01');
+  assert.equal(getEarliestOpeningBalanceDate([]), null);
+
+  const donations = [
+    // Prior FY (FY 2025-26, before opening_date)
+    { amount: 9000, donation_date: '2026-02-10', receiving_account_id: 'acc-cash', deleted_at: null },
+    // FY 2026-27
+    { amount: 5000, donation_date: '2026-05-01', receiving_account_id: 'acc-cash', deleted_at: null },
+    { amount: 40000, donation_date: '2026-06-15', receiving_account_id: 'acc-bank', deleted_at: null },
+    // Soft-deleted donation in FY 2026-27 must be excluded
+    { amount: 99999, donation_date: '2026-06-20', receiving_account_id: 'acc-bank', deleted_at: '2026-06-21T00:00:00Z' },
+    // Mid-FY cutover account: pre-cutover donation (2026-07-01) must be excluded in FY 2026-27 to prevent double counting
+    { amount: 10000, donation_date: '2026-07-01', receiving_account_id: 'acc-mid', deleted_at: null },
+    { amount: 25000, donation_date: '2026-11-12', receiving_account_id: 'acc-mid', deleted_at: null },
+    // Account without opening record
+    { amount: 3000, donation_date: '2026-08-01', receiving_account_id: 'acc-none', deleted_at: null },
+    // FY 2027-28 activity
+    { amount: 8000, donation_date: '2027-04-15', receiving_account_id: 'acc-cash', deleted_at: null },
+  ];
+
+  const expenses = [
+    // FY 2026-27
+    { amount: 2000, expense_date: '2026-05-20', paid_from_account_id: 'acc-cash', deleted_at: null },
+    { amount: 15000, expense_date: '2026-07-10', paid_from_account_id: 'acc-bank', deleted_at: null },
+    // Soft-deleted expense must be excluded
+    { amount: 50000, expense_date: '2026-07-11', paid_from_account_id: 'acc-bank', deleted_at: '2026-07-12T00:00:00Z' },
+    // Mid-FY cutover account: pre-cutover expense excluded, post-cutover included
+    { amount: 4000, expense_date: '2026-08-05', paid_from_account_id: 'acc-mid', deleted_at: null },
+    { amount: 5000, expense_date: '2026-12-01', paid_from_account_id: 'acc-mid', deleted_at: null },
+    // Account without opening record
+    { amount: 1200, expense_date: '2026-09-01', paid_from_account_id: 'acc-none', deleted_at: null },
+    // FY 2027-28 activity
+    { amount: 3500, expense_date: '2027-05-01', paid_from_account_id: 'acc-cash', deleted_at: null },
+  ];
+
+  // 1. FY 2026-27 evaluation
+  const fy26 = computeAccountFundBalances({
+    accounts,
+    openingBalances,
+    donations,
+    expenses,
+    periodStart: '2026-04-01',
+    periodEnd: '2027-03-31',
+  });
+
+  const cash26 = fy26.accounts.find((a) => a.accountId === 'acc-cash')!;
+  assert.equal(cash26.openingBalance, 15000);
+  assert.equal(cash26.periodCollections, 5000);
+  assert.equal(cash26.periodExpenses, 2000);
+  assert.equal(cash26.closingBalance, 18000);
+
+  const bank26 = fy26.accounts.find((a) => a.accountId === 'acc-bank')!;
+  assert.equal(bank26.openingBalance, 125000);
+  assert.equal(bank26.periodCollections, 40000);
+  assert.equal(bank26.periodExpenses, 15000);
+  assert.equal(bank26.closingBalance, 150000);
+
+  const mid26 = fy26.accounts.find((a) => a.accountId === 'acc-mid')!;
+  assert.equal(mid26.openingBalance, 50000);
+  assert.equal(mid26.periodCollections, 25000); // 10,000 before 2026-10-01 excluded
+  assert.equal(mid26.periodExpenses, 5000); // 4,000 before 2026-10-01 excluded
+  assert.equal(mid26.closingBalance, 70000);
+
+  const none26 = fy26.accounts.find((a) => a.accountId === 'acc-none')!;
+  assert.equal(none26.hasOpeningRecord, false);
+  assert.equal(none26.openingBalance, 0);
+  assert.equal(none26.periodCollections, 3000);
+  assert.equal(none26.periodExpenses, 1200);
+  assert.equal(none26.closingBalance, 1800);
+
+  assert.deepEqual(fy26.totals, {
+    openingBalance: 190000,
+    collections: 73000,
+    expenses: 23200,
+    netMovement: 49800,
+    closingBalance: 239800,
+  });
+
+  // 2. FY 2027-28 automatic carry-forward
+  const fy27 = computeAccountFundBalances({
+    accounts,
+    openingBalances,
+    donations,
+    expenses,
+    periodStart: '2027-04-01',
+    periodEnd: '2028-03-31',
+  });
+
+  const cash27 = fy27.accounts.find((a) => a.accountId === 'acc-cash')!;
+  assert.equal(cash27.openingBalance, 18000); // Carried forward from FY 2026-27 closing
+  assert.equal(cash27.periodCollections, 8000);
+  assert.equal(cash27.periodExpenses, 3500);
+  assert.equal(cash27.closingBalance, 22500);
+
+  const bank27 = fy27.accounts.find((a) => a.accountId === 'acc-bank')!;
+  assert.equal(bank27.openingBalance, 150000);
+  assert.equal(bank27.closingBalance, 150000);
+
+  const mid27 = fy27.accounts.find((a) => a.accountId === 'acc-mid')!;
+  assert.equal(mid27.openingBalance, 70000);
+  assert.equal(mid27.closingBalance, 70000);
+
+  // 3. Historical FY 2025-26 (before opening_date)
+  const fy25 = computeAccountFundBalances({
+    accounts,
+    openingBalances,
+    donations,
+    expenses,
+    periodStart: '2025-04-01',
+    periodEnd: '2026-03-31',
+  });
+
+  const cash25 = fy25.accounts.find((a) => a.accountId === 'acc-cash')!;
+  assert.equal(cash25.isBeforeOpeningDate, true);
+  assert.equal(cash25.openingBalance, 0);
+  assert.equal(cash25.periodCollections, 9000);
+  assert.equal(cash25.closingBalance, 9000);
+});
+
 
 

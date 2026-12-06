@@ -5,7 +5,8 @@ import type { Church } from '../../types/database';
 import {
   buildAutoReceiptPrefix,
   buildChurchMemberPrefix,
-  buildChurchPortalUrl,
+  buildChurchSubdomainUrl,
+  getRootDomainSuffix,
   normalizeChurchSlugInput,
   validateChurchSlug,
   DEFAULT_ANDROID_SMS_GATEWAY_URL,
@@ -19,6 +20,7 @@ import {
   getPreviewChurches,
   savePreviewChurches,
   checkChurchSlugAvailability,
+  getConfiguredRootDomain,
 } from '../../lib/church-slug';
 import {
   getChurchSmsGatewayStatus,
@@ -239,17 +241,24 @@ export const SettingsScreen: React.FC = () => {
   };
 
   const canEditSlug = canEditChurchSettings;
-  const origin = typeof window !== 'undefined' ? window.location.origin : '';
-  const livePortalUrl = buildChurchPortalUrl(
-    origin,
-    slugInput || activeChurch?.slug || 'church'
+  const currentHref = typeof window !== 'undefined' ? window.location.href : '';
+  const configuredRootDomain = getConfiguredRootDomain();
+  const domainSuffix = getRootDomainSuffix(currentHref, configuredRootDomain);
+  const livePortalUrl = buildChurchSubdomainUrl(
+    currentHref,
+    slugInput || activeChurch?.slug || 'church',
+    configuredRootDomain
   );
   const sampleAutoPrefix = buildAutoReceiptPrefix(activeChurch?.code, new Date());
   const sampleMemberPrefix = buildChurchMemberPrefix(activeChurch?.code);
 
   const handleCopyUrl = async () => {
     if (!activeChurch) return;
-    const savedUrl = buildChurchPortalUrl(origin, activeChurch.slug);
+    const savedUrl = buildChurchSubdomainUrl(
+      currentHref,
+      activeChurch.slug,
+      configuredRootDomain
+    );
     try {
       await navigator.clipboard.writeText(savedUrl);
       setCopiedLink(true);
@@ -309,10 +318,14 @@ export const SettingsScreen: React.FC = () => {
 
       setSlugInput(availability.normalizedSlug);
       setSlugSuccess(
-        `Church URL updated to /${availability.normalizedSlug}`
+        `Church subdomain updated to ${buildChurchSubdomainUrl(
+          currentHref,
+          availability.normalizedSlug,
+          configuredRootDomain
+        )}`
       );
     } catch (err: unknown) {
-      setSlugError(err instanceof Error ? err.message : 'Failed to update church URL slug.');
+      setSlugError(err instanceof Error ? err.message : 'Failed to update church subdomain.');
     } finally {
       setIsSavingSlug(false);
     }
@@ -504,12 +517,12 @@ export const SettingsScreen: React.FC = () => {
       </div>
 
       <div className="bg-slate-900 border border-slate-800 rounded-3xl p-6 sm:p-8 shadow-2xl space-y-6 text-xs">
-        {/* Dedicated Church Sign-In & Onboarding URL */}
+        {/* Dedicated Church Subdomain Sign-In & Onboarding URL */}
         <div className="space-y-3">
           <div className="flex items-center justify-between gap-3">
             <div className="flex items-center gap-2 text-white font-semibold">
               <Link2 className="w-4 h-4 text-sky-400" />
-              <span>Dedicated Church Sign-In &amp; Onboarding URL</span>
+              <span>Dedicated Church Subdomain URL</span>
             </div>
             {activeChurch && (
               <button
@@ -528,7 +541,7 @@ export const SettingsScreen: React.FC = () => {
           </div>
 
           <p className="text-slate-400 text-[11px] leading-relaxed">
-            Share this link with members and new applicants. It displays{' '}
+            Share this subdomain link with members and new applicants. It displays{' '}
             <strong className="text-slate-200">{activeChurch?.name}</strong> details on the login
             screen, auto-selects this church during onboarding, and prevents members from switching
             to any other church.
@@ -551,9 +564,6 @@ export const SettingsScreen: React.FC = () => {
           <form onSubmit={handleSaveSlug} className="space-y-3">
             <div className="flex flex-col sm:flex-row gap-2">
               <div className="flex-1 flex items-stretch bg-slate-950 border border-slate-700 rounded-xl overflow-hidden focus-within:border-sky-500">
-                <span className="px-3 py-2 bg-slate-900 border-r border-slate-800 text-slate-400 font-mono flex items-center select-none">
-                  /
-                </span>
                 <input
                   type="text"
                   value={slugInput}
@@ -565,8 +575,11 @@ export const SettingsScreen: React.FC = () => {
                   readOnly={!canEditSlug}
                   disabled={!canEditSlug}
                   placeholder="grace-bethel"
-                  className="flex-1 bg-transparent px-3 py-2 text-white font-mono focus:outline-none disabled:opacity-70"
+                  className="flex-1 min-w-0 bg-transparent px-3 py-2 text-white font-mono focus:outline-none disabled:opacity-70"
                 />
+                <span className="px-3 py-2 bg-slate-900 border-l border-slate-800 text-slate-400 font-mono flex items-center select-none truncate max-w-[55%]">
+                  {domainSuffix}
+                </span>
               </div>
 
               {canEditSlug && (
@@ -576,7 +589,7 @@ export const SettingsScreen: React.FC = () => {
                   className="bg-sky-600 hover:bg-sky-500 disabled:opacity-60 text-white font-semibold px-4 py-2 rounded-xl flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0"
                 >
                   <Save className="w-3.5 h-3.5" />
-                  <span>{isSavingSlug ? 'Saving...' : 'Save URL Slug'}</span>
+                  <span>{isSavingSlug ? 'Saving...' : 'Save Subdomain'}</span>
                 </button>
               )}
             </div>

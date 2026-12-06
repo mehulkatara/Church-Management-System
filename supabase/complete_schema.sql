@@ -129,7 +129,7 @@ CREATE EXTENSION IF NOT EXISTS "pgcrypto";
 CREATE TABLE IF NOT EXISTS public.churches (
     id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
     code TEXT NOT NULL UNIQUE,
-    slug TEXT NOT NULL CONSTRAINT chk_churches_slug_format CHECK (slug ~ '^[a-z0-9]+(?:-[a-z0-9]+)*$' AND length(slug) BETWEEN 2 AND 64),
+    slug TEXT NOT NULL CONSTRAINT chk_churches_slug_format CHECK (slug ~ '^[a-z0-9]+(?:-[a-z0-9]+)*$' AND length(slug) BETWEEN 2 AND 63),
     name TEXT NOT NULL,
     address TEXT,
     phone TEXT,
@@ -298,6 +298,21 @@ CREATE INDEX IF NOT EXISTS idx_receiving_accounts_church
     ON public.receiving_accounts(church_id);
 CREATE UNIQUE INDEX IF NOT EXISTS uq_receiving_accounts_church_name
     ON public.receiving_accounts (church_id, lower(trim(account_name)));
+
+-- 9B. ACCOUNT OPENING BALANCES (Baseline cash/bank opening funds per receiving account)
+CREATE TABLE IF NOT EXISTS public.account_opening_balances (
+    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    church_id UUID NOT NULL REFERENCES public.churches(id) ON DELETE CASCADE,
+    receiving_account_id UUID NOT NULL UNIQUE REFERENCES public.receiving_accounts(id) ON DELETE CASCADE,
+    opening_balance NUMERIC(14, 2) NOT NULL DEFAULT 0 CHECK (opening_balance >= 0),
+    opening_date DATE NOT NULL,
+    notes TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT timezone('utc'::text, now()),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT timezone('utc'::text, now()),
+    updated_by UUID REFERENCES auth.users(id)
+);
+CREATE INDEX IF NOT EXISTS idx_account_opening_balances_church
+    ON public.account_opening_balances(church_id);
 
 -- 10. DONATIONS
 CREATE TABLE IF NOT EXISTS public.donations (
@@ -625,15 +640,29 @@ BEGIN
 
     v_clean := trim(both '-' from regexp_replace(lower(COALESCE(p_slug, '')), '[^a-z0-9]+', '-', 'g'));
 
-    IF length(v_clean) < 2 OR length(v_clean) > 64 OR v_clean !~ '^[a-z0-9]+(?:-[a-z0-9]+)*$' THEN
+    IF length(v_clean) < 2 OR length(v_clean) > 63 OR v_clean !~ '^[a-z0-9]+(?:-[a-z0-9]+)*$' THEN
         RETURN jsonb_build_object(
             'available', false,
             'normalized_slug', v_clean,
-            'reason', 'Slug must be 2–64 characters using lowercase letters, numbers, and hyphens only.'
+            'reason', 'Subdomain must be 2–63 characters using lowercase letters, numbers, and hyphens only.'
         );
     END IF;
 
     IF v_clean = ANY(ARRAY[
+        'www',
+        'mail',
+        'smtp',
+        'imap',
+        'pop',
+        'ftp',
+        'cdn',
+        'static',
+        'ns1',
+        'ns2',
+        'app',
+        'admin',
+        'dashboard',
+        'portal',
         'home',
         'privacy',
         'privacy-policy',
@@ -651,7 +680,7 @@ BEGIN
         RETURN jsonb_build_object(
             'available', false,
             'normalized_slug', v_clean,
-            'reason', '"' || v_clean || '" is a reserved application route. Please choose another slug.'
+            'reason', '"' || v_clean || '" is a reserved subdomain name. Please choose another.'
         );
     END IF;
 
@@ -665,7 +694,7 @@ BEGIN
     RETURN jsonb_build_object(
         'available', NOT v_exists,
         'normalized_slug', v_clean,
-        'reason', CASE WHEN v_exists THEN 'This URL slug is already in use by another church.' ELSE NULL END
+        'reason', CASE WHEN v_exists THEN 'This subdomain name is already in use by another church.' ELSE NULL END
     );
 END;
 $$;
@@ -839,6 +868,7 @@ ALTER TABLE public.member_account_links ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.access_requests ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.donation_categories ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.receiving_accounts ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.account_opening_balances ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.donations ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.donation_revisions ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.audit_logs ENABLE ROW LEVEL SECURITY;
@@ -1076,6 +1106,37 @@ CREATE POLICY "Church admins and accountants can update receiving accounts"
 GRANT SELECT, INSERT, UPDATE ON public.donation_categories TO authenticated;
 GRANT SELECT, INSERT, UPDATE ON public.receiving_accounts TO authenticated;
 GRANT SELECT, INSERT, UPDATE ON public.expense_categories TO authenticated;
+
+-- 9B. ACCOUNT OPENING BALANCES RLS (Strictly Platform Admin, Accountant & Analytics; hidden from Members & Collectors)
+DROP POLICY IF EXISTS "Admin, Accountant and Analytics can view opening balances" ON public.account_opening_balances;
+CREATE POLICY "Admin, Accountant and Analytics can view opening balances"
+    ON public.account_opening_balances FOR SELECT
+    USING (
+        public.is_platform_admin(auth.uid())
+        OR public.get_auth_church_role(church_id, auth.uid()) IN ('accountant', 'analytics')
+    );
+
+DROP POLICY IF EXISTS "Admin and Accountant can insert opening balances" ON public.account_opening_balances;
+CREATE POLICY "Admin and Accountant can insert opening balances"
+    ON public.account_opening_balances FOR INSERT
+    WITH CHECK (
+        public.is_platform_admin(auth.uid())
+        OR public.get_auth_church_role(church_id, auth.uid()) = 'accountant'
+    );
+
+DROP POLICY IF EXISTS "Admin and Accountant can update opening balances" ON public.account_opening_balances;
+CREATE POLICY "Admin and Accountant can update opening balances"
+    ON public.account_opening_balances FOR UPDATE
+    USING (
+        public.is_platform_admin(auth.uid())
+        OR public.get_auth_church_role(church_id, auth.uid()) = 'accountant'
+    )
+    WITH CHECK (
+        public.is_platform_admin(auth.uid())
+        OR public.get_auth_church_role(church_id, auth.uid()) = 'accountant'
+    );
+
+GRANT SELECT, INSERT, UPDATE ON public.account_opening_balances TO authenticated;
 
 -- 10. DONATIONS RLS (Reads only; writes strictly via SECURITY DEFINER RPCs)
 DROP POLICY IF EXISTS "Staff can view church donations; members can view only their own" ON public.donations;
@@ -4664,6 +4725,117 @@ GRANT EXECUTE ON FUNCTION public.update_receiving_account(UUID, TEXT, TEXT, TEXT
 
 REVOKE ALL ON FUNCTION public.toggle_receiving_account_status(UUID, BOOLEAN) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.toggle_receiving_account_status(UUID, BOOLEAN) TO authenticated;
+
+-- 28. UPSERT ACCOUNT OPENING BALANCE RPC (Admin or Accountant only; logs audit trail)
+CREATE OR REPLACE FUNCTION public.upsert_account_opening_balance(
+    p_receiving_account_id UUID,
+    p_opening_balance NUMERIC(14, 2),
+    p_opening_date DATE,
+    p_notes TEXT DEFAULT NULL
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+    v_actor_id UUID := auth.uid();
+    v_account RECORD;
+    v_old_balance RECORD;
+    v_saved_balance RECORD;
+    v_role TEXT;
+    v_clean_amount NUMERIC(14, 2);
+    v_clean_notes TEXT;
+BEGIN
+    IF v_actor_id IS NULL THEN
+        RAISE EXCEPTION 'Authentication required.';
+    END IF;
+
+    SELECT * INTO v_account
+    FROM public.receiving_accounts
+    WHERE id = p_receiving_account_id;
+
+    IF v_account.id IS NULL THEN
+        RAISE EXCEPTION 'Receiving account not found.';
+    END IF;
+
+    IF public.is_platform_admin(v_actor_id) THEN
+        v_role := 'platform_admin';
+    ELSE
+        v_role := public.get_auth_church_role(v_account.church_id, v_actor_id);
+    END IF;
+
+    IF v_role IS NULL OR v_role NOT IN ('platform_admin', 'accountant') THEN
+        RAISE EXCEPTION 'Unauthorized: Only Platform Admins and Accountants can manage opening balances.';
+    END IF;
+
+    v_clean_amount := ROUND(COALESCE(p_opening_balance, 0)::numeric, 2);
+    IF v_clean_amount < 0 THEN
+        RAISE EXCEPTION 'Opening balance cannot be negative.';
+    END IF;
+
+    IF p_opening_date IS NULL THEN
+        RAISE EXCEPTION 'Opening balance effective date is required.';
+    END IF;
+
+    v_clean_notes := NULLIF(trim(COALESCE(p_notes, '')), '');
+
+    SELECT * INTO v_old_balance
+    FROM public.account_opening_balances
+    WHERE receiving_account_id = p_receiving_account_id;
+
+    INSERT INTO public.account_opening_balances (
+        church_id,
+        receiving_account_id,
+        opening_balance,
+        opening_date,
+        notes,
+        updated_by,
+        updated_at
+    ) VALUES (
+        v_account.church_id,
+        p_receiving_account_id,
+        v_clean_amount,
+        p_opening_date,
+        v_clean_notes,
+        v_actor_id,
+        timezone('utc'::text, now())
+    )
+    ON CONFLICT (receiving_account_id) DO UPDATE
+    SET
+        opening_balance = EXCLUDED.opening_balance,
+        opening_date = EXCLUDED.opening_date,
+        notes = EXCLUDED.notes,
+        updated_by = EXCLUDED.updated_by,
+        updated_at = timezone('utc'::text, now())
+    RETURNING * INTO v_saved_balance;
+
+    INSERT INTO public.audit_logs (
+        church_id,
+        actor_user_id,
+        action,
+        entity_type,
+        entity_id,
+        change_summary,
+        previous_state,
+        new_state
+    ) VALUES (
+        v_account.church_id,
+        v_actor_id,
+        'account_opening_balance.upserted',
+        'account_opening_balance',
+        v_saved_balance.id::text,
+        'Set opening balance for "' || v_account.account_name || '" to INR ' || v_clean_amount::text || ' as of ' || p_opening_date::text,
+        CASE WHEN v_old_balance.id IS NOT NULL THEN to_jsonb(v_old_balance) ELSE NULL END,
+        to_jsonb(v_saved_balance)
+    );
+
+    RETURN to_jsonb(v_saved_balance);
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.upsert_account_opening_balance(UUID, NUMERIC, DATE, TEXT) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.upsert_account_opening_balance(UUID, NUMERIC, DATE, TEXT) TO authenticated;
 
 -- 11. GET CHURCH VILLAGE OPTIONS (Authenticated onboarding village lookup without member PII)
 CREATE OR REPLACE FUNCTION public.get_church_village_options(p_church_id UUID)

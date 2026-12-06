@@ -2,8 +2,12 @@ import React, { useState } from 'react';
 import { supabase, supabaseConfig } from '../../lib/supabase';
 import { useAuth } from '../../context/AuthContext';
 import { GOOGLE_PEOPLE_SCOPES } from '../../lib/google-people';
-import { buildChurchPortalUrl } from '../../lib/domain-logic';
-import { persistScopedChurchSlug } from '../../lib/church-slug';
+import {
+  buildChurchSubdomainUrl,
+  buildChurchHostLabel,
+  buildRootAppUrl,
+} from '../../lib/domain-logic';
+import { getConfiguredRootDomain } from '../../lib/church-slug';
 import {
   Church as ChurchIcon,
   AlertCircle,
@@ -40,13 +44,10 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onSuccess, onNavigate })
     setError(null);
 
     try {
+      const configuredRoot = getConfiguredRootDomain();
       const redirectUrl = scopedChurch
-        ? buildChurchPortalUrl(window.location.origin, scopedChurch.slug)
+        ? buildChurchSubdomainUrl(window.location.href, scopedChurch.slug, configuredRoot)
         : window.location.origin;
-
-      if (scopedChurch) {
-        persistScopedChurchSlug(scopedChurch.slug, true);
-      }
 
       const { error: oauthError } = await supabase.auth.signInWithOAuth({
         provider: 'google',
@@ -89,7 +90,15 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onSuccess, onNavigate })
                 <span aria-hidden="true" className="text-slate-600">
                   &middot;
                 </span>
-                <span>/{scopedChurch.slug}</span>
+                <span>
+                  {typeof window !== 'undefined'
+                    ? buildChurchHostLabel(
+                        window.location.href,
+                        scopedChurch.slug,
+                        getConfiguredRootDomain()
+                      )
+                    : scopedChurch.slug}
+                </span>
               </div>
               <h1 className="text-2xl font-bold text-white tracking-tight text-balance">
                 {scopedChurch.name}
@@ -214,6 +223,20 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onSuccess, onNavigate })
                 type="button"
                 onClick={() => {
                   clearScopedChurch();
+                  if (typeof window !== 'undefined') {
+                    const rootUrl = buildRootAppUrl(
+                      window.location.href,
+                      getConfiguredRootDomain()
+                    );
+                    try {
+                      if (new URL(rootUrl).origin !== window.location.origin) {
+                        window.location.assign(rootUrl);
+                        return;
+                      }
+                    } catch {
+                      // ignore invalid URL
+                    }
+                  }
                   if (onNavigate) onNavigate('/');
                 }}
                 className="hover:text-sky-300 transition-colors cursor-pointer"

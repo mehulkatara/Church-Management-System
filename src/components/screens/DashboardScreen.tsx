@@ -29,10 +29,14 @@ import {
   canAccessPersonalDonationView,
   canViewMemberBirthdays,
   getWeeklyActiveMemberBirthdays,
+  getEarliestOpeningBalanceDate,
+  computeAccountFundBalances,
   type DashboardDonationInput,
   type DashboardExpenseInput,
   type MemberBirthdayInput,
 } from '../../lib/domain-logic';
+import type { AccountOpeningBalance, ReceivingAccount } from '../../types/database';
+import { fetchAccountOpeningBalances } from '../../lib/opening-balances';
 import { DashboardAnalytics } from '../dashboard/DashboardAnalytics';
 import { MemberDashboardLeaderboard } from '../dashboard/MemberDashboardLeaderboard';
 import { MyDonationsView } from './MyDonationsScreen';
@@ -51,6 +55,7 @@ interface DashboardScreenProps {
 interface DashboardDonationRow extends DashboardDonationInput {
   id: string;
   receipt_number: string;
+  receiving_account_id?: string | null;
   created_at?: string;
   member?:
     | {
@@ -67,6 +72,7 @@ interface DashboardDonationRow extends DashboardDonationInput {
 interface DashboardExpenseRow extends DashboardExpenseInput {
   id: string;
   payee_name: string;
+  paid_from_account_id?: string | null;
   created_at?: string;
 }
 
@@ -123,6 +129,10 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({ onNavigate }) 
   const [prevUserTotalGiving, setPrevUserTotalGiving] = useState(0);
   const [recentDonations, setRecentDonations] = useState<DashboardDonationRow[]>([]);
   const [recentExpenses, setRecentExpenses] = useState<DashboardExpenseRow[]>([]);
+  const [receivingAccounts, setReceivingAccounts] = useState<ReceivingAccount[]>([]);
+  const [accountOpeningBalances, setAccountOpeningBalances] = useState<AccountOpeningBalance[]>([]);
+  const [fundCarryDonations, setFundCarryDonations] = useState<DashboardDonationRow[]>([]);
+  const [fundCarryExpenses, setFundCarryExpenses] = useState<DashboardExpenseRow[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
 
@@ -135,6 +145,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({ onNavigate }) 
     activeRole === 'accountant' ||
     activeRole === 'analytics' ||
     isPlatformAdmin;
+  const canManageAccounts = activeRole === 'accountant' || isPlatformAdmin;
   const canViewBirthdays = canViewMemberBirthdays(
     isPlatformAdmin ? 'platform_admin' : activeRole
   );
@@ -153,6 +164,10 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({ onNavigate }) 
     setSelectedFy(getFinancialYear(new Date()).fyCode);
     setDiscoveredFyInputs([]);
     setChurchMembersForBirthdays([]);
+    setReceivingAccounts([]);
+    setAccountOpeningBalances([]);
+    setFundCarryDonations([]);
+    setFundCarryExpenses([]);
     setDashboardViewMode('church');
   }, [activeChurch?.id, activeRole]);
 
@@ -269,7 +284,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({ onNavigate }) 
               client
                 .from('donations')
                 .select(
-                  'id, receipt_number, donation_date, amount, created_at, deleted_at, member:members(full_name, member_number), category:donation_categories(name)'
+                  'id, receipt_number, donation_date, amount, receiving_account_id, created_at, deleted_at, member:members(full_name, member_number), category:donation_categories(name)'
                 )
                 .eq('church_id', activeChurch.id)
                 .is('deleted_at', null)
@@ -286,7 +301,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({ onNavigate }) 
                 client
                   .from('expenses')
                   .select(
-                    'id, expense_date, amount, created_at, deleted_at, payee_name, category:expense_categories(name)'
+                    'id, expense_date, amount, paid_from_account_id, created_at, deleted_at, payee_name, category:expense_categories(name)'
                   )
                   .eq('church_id', activeChurch.id)
                   .is('deleted_at', null)
@@ -299,10 +314,31 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({ onNavigate }) 
               )
             : Promise.resolve<DashboardExpenseRow[]>([]);
 
-          const [memData, allDonData, allExpData] = await Promise.all([
+          const accountsPromise = isAdminOrAccountant
+            ? client
+                .from('receiving_accounts')
+                .select('*')
+                .eq('church_id', activeChurch.id)
+                .order('account_name')
+                .then(({ data, error }) => {
+                  if (error) throw error;
+                  return (data || []) as ReceivingAccount[];
+                })
+            : Promise.resolve<ReceivingAccount[]>([]);
+
+          const openingBalancesPromise = isAdminOrAccountant
+            ? fetchAccountOpeningBalances(client, activeChurch.id)
+            : Promise.resolve<{ balances: AccountOpeningBalance[]; schemaMissing: boolean }>({
+                balances: [],
+                schemaMissing: false,
+              });
+
+          const [memData, allDonData, allExpData, accData, obRes] = await Promise.all([
             membersPromise,
             twoYearDonationsPromise,
             twoYearExpensesPromise,
+            accountsPromise,
+            openingBalancesPromise,
           ]);
 
           if (cancelled) return;
@@ -353,6 +389,45 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({ onNavigate }) 
             setPrevTotalExpenses(prevExpSum);
             setActiveExpenseCount(selectedExpRows.length);
             setRecentExpenses(selectedExpRows.slice(0, 5));
+            setReceivingAccounts(accData);
+            setAccountOpeningBalances(obRes.balances);
+
+            const earliestOpening = getEarliestOpeningBalanceDate(obRes.balances);
+            if (earliestOpening && earliestOpening < previousFyInfo.startDate) {
+              const [olderDonRows, olderExpRows] = await Promise.all([
+                fetchAllPages<DashboardDonationRow>((from, to) =>
+                  client
+                    .from('donations')
+                    .select('id, receipt_number, donation_date, amount, receiving_account_id, deleted_at')
+                    .eq('church_id', activeChurch.id)
+                    .is('deleted_at', null)
+                    .gte('donation_date', earliestOpening)
+                    .lt('donation_date', previousFyInfo.startDate)
+                    .order('donation_date', { ascending: true })
+                    .order('id', { ascending: true })
+                    .range(from, to)
+                ),
+                fetchAllPages<DashboardExpenseRow>((from, to) =>
+                  client
+                    .from('expenses')
+                    .select('id, payee_name, expense_date, amount, paid_from_account_id, deleted_at')
+                    .eq('church_id', activeChurch.id)
+                    .is('deleted_at', null)
+                    .gte('expense_date', earliestOpening)
+                    .lt('expense_date', previousFyInfo.startDate)
+                    .order('expense_date', { ascending: true })
+                    .order('id', { ascending: true })
+                    .range(from, to)
+                ),
+              ]);
+              if (!cancelled) {
+                setFundCarryDonations([...olderDonRows, ...allDonData]);
+                setFundCarryExpenses([...olderExpRows, ...allExpData]);
+              }
+            } else {
+              setFundCarryDonations(allDonData);
+              setFundCarryExpenses(allExpData);
+            }
           } else {
             setFyExpenses([]);
             setPrevFyExpenses([]);
@@ -360,6 +435,10 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({ onNavigate }) 
             setPrevTotalExpenses(0);
             setActiveExpenseCount(0);
             setRecentExpenses([]);
+            setReceivingAccounts([]);
+            setAccountOpeningBalances([]);
+            setFundCarryDonations([]);
+            setFundCarryExpenses([]);
           }
         } else if (isMember && user) {
           const { data: link, error: linkError } = await client
@@ -549,6 +628,29 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({ onNavigate }) 
         canViewBirthdays ? churchMembersForBirthdays : []
       ),
     [canViewBirthdays, churchMembersForBirthdays]
+  );
+
+  const fundSummary = useMemo(
+    () =>
+      isAdminOrAccountant
+        ? computeAccountFundBalances({
+            accounts: receivingAccounts,
+            openingBalances: accountOpeningBalances,
+            donations: fundCarryDonations,
+            expenses: fundCarryExpenses,
+            periodStart: selectedFyInfo.startDate,
+            periodEnd: selectedFyInfo.endDate,
+          })
+        : null,
+    [
+      isAdminOrAccountant,
+      receivingAccounts,
+      accountOpeningBalances,
+      fundCarryDonations,
+      fundCarryExpenses,
+      selectedFyInfo.startDate,
+      selectedFyInfo.endDate,
+    ]
   );
 
   return (
@@ -754,6 +856,12 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({ onNavigate }) 
                 <span className="text-[11px] text-slate-500 font-mono block">
                   {netFyBalance >= 0 ? 'Positive church surplus' : 'Outflows exceed collections'}
                 </span>
+                {fundSummary && fundSummary.hasAnyOpeningRecord && (
+                  <span className="text-[11px] text-slate-300 font-mono tabular-nums block">
+                    Opening: {formatINR(fundSummary.totals.openingBalance)} &middot; Closing Fund:{' '}
+                    {formatINR(fundSummary.totals.closingBalance)}
+                  </span>
+                )}
                 <span className="text-[11px] text-slate-400 font-mono tabular-nums block">
                   vs {previousFyInfo.fyCode}: {formatINR(prevNetFyBalance)}
                   {formatYoYPercent(netBalanceYoY.percentageChange) && (
@@ -1044,6 +1152,139 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({ onNavigate }) 
           </div>
         )}
       </div>
+
+      {/* FUND BALANCES BY ACCOUNT (Accountant, Platform Admin & Analytics only) */}
+      {isAdminOrAccountant && !isShowingPersonalView && !isMember && fundSummary && (
+        <section
+          aria-labelledby="fund-balances-by-account-heading"
+          className="bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden shadow-xl"
+        >
+          <div className="px-5 py-3.5 border-b border-slate-800 bg-slate-950/60 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <h2
+                id="fund-balances-by-account-heading"
+                className="text-xs font-semibold text-white tracking-tight"
+              >
+                Fund Balances by Account ({selectedFyInfo.fyCode})
+              </h2>
+              <span aria-hidden="true" className="text-slate-600 text-xs">
+                ·
+              </span>
+              <span className="text-xs text-slate-400 font-mono tabular-nums">
+                {fundSummary.accounts.length} account{fundSummary.accounts.length === 1 ? '' : 's'}
+              </span>
+            </div>
+            {canManageAccounts ? (
+              <button
+                type="button"
+                onClick={() => onNavigate('categories')}
+                className="text-xs text-sky-400 hover:text-sky-300 flex items-center gap-1 font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0"
+              >
+                <span>Manage Opening Balances</span>
+                <ArrowRight className="w-3.5 h-3.5" />
+              </button>
+            ) : (
+              <span className="text-[11px] text-slate-500 font-mono">Read-only view</span>
+            )}
+          </div>
+
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs border-collapse">
+              <thead>
+                <tr className="border-b border-slate-800 bg-slate-950/30 text-slate-400 font-medium">
+                  <th className="py-2.5 px-4">Account</th>
+                  <th className="py-2.5 px-4">Type</th>
+                  <th className="py-2.5 px-4 text-right">Opening Balance</th>
+                  <th className="py-2.5 px-4 text-right">FY Collections</th>
+                  <th className="py-2.5 px-4 text-right">FY Expenses</th>
+                  <th className="py-2.5 px-4 text-right">Closing Balance</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-800/60 text-slate-300">
+                {isLoading ? (
+                  <tr>
+                    <td colSpan={6} className="py-6 text-center text-slate-500">
+                      Loading fund balances...
+                    </td>
+                  </tr>
+                ) : fundSummary.accounts.length === 0 ? (
+                  <tr>
+                    <td colSpan={6} className="py-6 text-center text-slate-500">
+                      No Cash or Bank accounts configured yet.
+                    </td>
+                  </tr>
+                ) : (
+                  fundSummary.accounts.map((acc) => (
+                    <tr key={acc.accountId} className="hover:bg-slate-800/40">
+                      <td className="py-2.5 px-4">
+                        <span className="font-medium text-white block">{acc.accountName}</span>
+                        {(acc.bankName || acc.accountNumberMask) && (
+                          <span className="text-[11px] text-slate-500 font-mono block">
+                            {[acc.bankName, acc.accountNumberMask].filter(Boolean).join(' · ')}
+                          </span>
+                        )}
+                      </td>
+                      <td className="py-2.5 px-4 font-mono text-slate-300 whitespace-nowrap">
+                        {acc.accountType === 'cash' ? 'Cash' : 'Bank'}
+                      </td>
+                      <td className="py-2.5 px-4 text-right font-mono tabular-nums text-slate-200 whitespace-nowrap">
+                        {formatINR(acc.openingBalance)}
+                        {acc.hasOpeningRecord && acc.baseOpeningDate ? (
+                          <span className="block text-[10px] text-slate-500">
+                            {acc.isBeforeOpeningDate
+                              ? `Starts ${formatIndianDisplayDate(acc.baseOpeningDate)}`
+                              : `Base ${formatIndianDisplayDate(acc.baseOpeningDate)}`}
+                          </span>
+                        ) : (
+                          <span className="block text-[10px] text-slate-500">Not set</span>
+                        )}
+                      </td>
+                      <td className="py-2.5 px-4 text-right font-mono tabular-nums font-semibold text-emerald-400 whitespace-nowrap">
+                        {formatINR(acc.periodCollections)}
+                      </td>
+                      <td className="py-2.5 px-4 text-right font-mono tabular-nums font-semibold text-amber-400 whitespace-nowrap">
+                        {formatINR(acc.periodExpenses)}
+                      </td>
+                      <td
+                        className={`py-2.5 px-4 text-right font-mono tabular-nums font-bold whitespace-nowrap ${
+                          acc.closingBalance >= 0 ? 'text-sky-400' : 'text-rose-400'
+                        }`}
+                      >
+                        {formatINR(acc.closingBalance)}
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+              {!isLoading && fundSummary.accounts.length > 0 && (
+                <tfoot>
+                  <tr className="border-t border-slate-700 bg-slate-950/60 text-white font-semibold">
+                    <td className="py-2.5 px-4" colSpan={2}>
+                      Total Fund Balance
+                    </td>
+                    <td className="py-2.5 px-4 text-right font-mono tabular-nums whitespace-nowrap">
+                      {formatINR(fundSummary.totals.openingBalance)}
+                    </td>
+                    <td className="py-2.5 px-4 text-right font-mono tabular-nums text-emerald-400 whitespace-nowrap">
+                      {formatINR(fundSummary.totals.collections)}
+                    </td>
+                    <td className="py-2.5 px-4 text-right font-mono tabular-nums text-amber-400 whitespace-nowrap">
+                      {formatINR(fundSummary.totals.expenses)}
+                    </td>
+                    <td
+                      className={`py-2.5 px-4 text-right font-mono tabular-nums whitespace-nowrap ${
+                        fundSummary.totals.closingBalance >= 0 ? 'text-sky-400' : 'text-rose-400'
+                      }`}
+                    >
+                      {formatINR(fundSummary.totals.closingBalance)}
+                    </td>
+                  </tr>
+                </tfoot>
+              )}
+            </table>
+          </div>
+        </section>
+      )}
 
       {/* THIS WEEK'S ACTIVE MEMBER BIRTHDAYS (Mon–Sun; Accountant, Platform Admin & Analytics only) */}
       {canViewBirthdays && !isShowingPersonalView && !isMember && (

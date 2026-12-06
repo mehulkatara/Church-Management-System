@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { supabaseConfig, hasOAuthCallback } from './lib/supabase';
-import { extractChurchSlugFromPath, canAccessPersonalDonationView } from './lib/domain-logic';
+import { extractChurchSubdomainFromHost, canAccessPersonalDonationView } from './lib/domain-logic';
+import { getConfiguredRootDomain } from './lib/church-slug';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { SetupRequiredScreen } from './components/common/SetupRequiredScreen';
 import { Navbar } from './components/common/Navbar';
@@ -353,21 +354,24 @@ export default function App() {
   }
 
   // If the user arrived with an OAuth callback fragment (#access_token=), an active OAuth user,
-  // or directly opened a church-specific /{slug} URL, allow AuthProvider to mount so branded sign-in
+  // or directly opened a church-specific subdomain URL, allow AuthProvider to mount so branded sign-in
   // and onboarding render seamlessly.
   const hasOAuthActivity =
     hasOAuthCallback() ||
     (typeof window !== 'undefined' &&
       Boolean(localStorage.getItem('cms_oauth_user') || sessionStorage.getItem('cms_preview_persona')));
 
-  const hasExplicitSlugRoute = Boolean(extractChurchSlugFromPath(pathname));
+  const hasExplicitSubdomainRoute = Boolean(
+    typeof window !== 'undefined' &&
+      extractChurchSubdomainFromHost(window.location.href, getConfiguredRootDomain())
+  );
 
-  // If Supabase credentials are not set, show the SetupRequiredScreen by default on "/"
+  // If Supabase credentials are not set, show the SetupRequiredScreen by default on root domain
   if (
     !supabaseConfig.isConfigured &&
     !isPreviewActive &&
     !hasOAuthActivity &&
-    !hasExplicitSlugRoute &&
+    !hasExplicitSubdomainRoute &&
     !enteredAuthFromRoute
   ) {
     return (
