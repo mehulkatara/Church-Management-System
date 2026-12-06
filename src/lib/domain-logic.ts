@@ -1218,6 +1218,7 @@ const RESERVED_CHURCH_SLUGS = new Set([
   'assets',
   'favicon-ico',
   'robots-txt',
+  'church-management-system',
 ]);
 
 const TWO_PART_PUBLIC_SUFFIXES = new Set([
@@ -1242,6 +1243,7 @@ const TWO_PART_PUBLIC_SUFFIXES = new Set([
 
 const PLATFORM_THREE_LABEL_SUFFIXES = new Set([
   'pages.dev',
+  'workers.dev',
   'vercel.app',
   'netlify.app',
   'fly.dev',
@@ -1381,7 +1383,7 @@ export function resolveRootDomainFromHost(
 
   if (parts.length >= 2) {
     const tail2 = parts.slice(-2).join('.');
-    if (tail2 === 'run.app' || tail2 === 'workers.dev') {
+    if (tail2 === 'run.app') {
       return parts.length >= 4 ? parts.slice(-4).join('.') : cleanHost;
     }
     if (PLATFORM_THREE_LABEL_SUFFIXES.has(tail2) || TWO_PART_PUBLIC_SUFFIXES.has(tail2)) {
@@ -1489,7 +1491,13 @@ export function buildRootAppUrl(
   const fallbackConfig = normalizeRootDomain(configuredRootDomain);
   const rootDomain = resolvedRoot || fallbackConfig || hostname || 'example.com';
   const portSuffix = port ? `:${port}` : '';
-  return `${protocol}//${rootDomain}${portSuffix}/`;
+  const rootParts = rootDomain.split('.').filter(Boolean);
+  const isThreeLabelWorkersAccountRoot =
+    rootParts.length === 3 && rootParts[1] === 'workers' && rootParts[2] === 'dev';
+  const targetHost = isThreeLabelWorkersAccountRoot
+    ? `church-management-system.${rootDomain}`
+    : rootDomain;
+  return `${protocol}//${targetHost}${portSuffix}/`;
 }
 
 /**

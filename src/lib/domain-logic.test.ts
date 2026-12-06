@@ -640,7 +640,7 @@ test('Church subdomain normalization, DNS validation, host parsing, and subdomai
   assert.equal(validateChurchSlug('a').valid, false);
 
   // Reserved routes & reserved DNS subdomain labels must be rejected
-  for (const reserved of ['www', 'app', 'admin', 'cdn', 'mail', 'portal', 'dashboard', 'member-portal', 'login', 'auth']) {
+  for (const reserved of ['www', 'app', 'admin', 'cdn', 'mail', 'portal', 'dashboard', 'member-portal', 'login', 'auth', 'church-management-system']) {
     assert.equal(validateChurchSlug(reserved).valid, false, `Expected "${reserved}" to be reserved`);
   }
 
@@ -652,11 +652,15 @@ test('Church subdomain normalization, DNS validation, host parsing, and subdomai
   assert.equal(resolveRootDomainFromHost('https://grace-bethel.my-app.pages.dev/'), 'my-app.pages.dev');
   assert.equal(
     resolveRootDomainFromHost('https://church-management-system.mehulkatara.workers.dev/'),
-    'church-management-system.mehulkatara.workers.dev'
+    'mehulkatara.workers.dev'
+  );
+  assert.equal(
+    resolveRootDomainFromHost('https://cni-lusadiya.mehulkatara.workers.dev/'),
+    'mehulkatara.workers.dev'
   );
   assert.equal(resolveRootDomainFromHost('http://bethel.localhost:3000/'), 'localhost');
 
-  // Subdomain extraction rejects root, www, multi-level sub-subdomains, IPs, and reserved names
+  // Subdomain extraction rejects root, www, reserved main workers host, multi-level sub-subdomains, IPs, and reserved names
   assert.equal(extractChurchSubdomainFromHost('https://grace-bethel.example.com/'), 'grace-bethel');
   assert.equal(extractChurchSubdomainFromHost('https://Grace-Bethel.example.com/login'), 'grace-bethel');
   assert.equal(extractChurchSubdomainFromHost('https://example.com/grace-bethel'), null);
@@ -666,6 +670,7 @@ test('Church subdomain normalization, DNS validation, host parsing, and subdomai
   assert.equal(extractChurchSubdomainFromHost('https://127.0.0.1:3000/'), null);
   assert.equal(extractChurchSubdomainFromHost('https://my-app.pages.dev/'), null);
   assert.equal(extractChurchSubdomainFromHost('https://church-management-system.mehulkatara.workers.dev/'), null);
+  assert.equal(extractChurchSubdomainFromHost('https://cni-lusadiya.mehulkatara.workers.dev/'), 'cni-lusadiya');
   assert.equal(extractChurchSubdomainFromHost('https://bethel.my-app.pages.dev/'), 'bethel');
   assert.equal(extractChurchSubdomainFromHost('http://bethel.localhost:3000/'), 'bethel');
   assert.equal(
@@ -673,10 +678,18 @@ test('Church subdomain normalization, DNS validation, host parsing, and subdomai
     'bethel'
   );
 
-  // Subdomain URL, host label, suffix, and root app URL builders
+  // Subdomain URL, host label, suffix, member portal URL, and root app URL builders
   assert.equal(
     buildChurchSubdomainUrl('https://example.com/', 'Grace Bethel'),
     'https://grace-bethel.example.com'
+  );
+  assert.equal(
+    buildChurchSubdomainUrl('https://church-management-system.mehulkatara.workers.dev/', 'cni-lusadiya'),
+    'https://cni-lusadiya.mehulkatara.workers.dev'
+  );
+  assert.equal(
+    buildChurchSubdomainUrl('https://cni-lusadiya.mehulkatara.workers.dev/', 'grace-bethel'),
+    'https://grace-bethel.mehulkatara.workers.dev'
   );
   assert.equal(
     buildChurchSubdomainUrl('https://bethel.example.com/donations', 'Grace Bethel'),
@@ -691,9 +704,29 @@ test('Church subdomain normalization, DNS validation, host parsing, and subdomai
     'https://bethel.example.com:3000'
   );
   assert.equal(buildChurchHostLabel('https://example.com/', 'Grace Bethel'), 'grace-bethel.example.com');
+  assert.equal(
+    buildChurchHostLabel('https://church-management-system.mehulkatara.workers.dev/', 'cni-lusadiya'),
+    'cni-lusadiya.mehulkatara.workers.dev'
+  );
   assert.equal(getRootDomainSuffix('https://bethel.example.com/'), '.example.com');
+  assert.equal(
+    getRootDomainSuffix('https://church-management-system.mehulkatara.workers.dev/'),
+    '.mehulkatara.workers.dev'
+  );
   assert.equal(buildRootAppUrl('https://bethel.example.com/login'), 'https://example.com/');
+  assert.equal(
+    buildRootAppUrl('https://cni-lusadiya.mehulkatara.workers.dev/'),
+    'https://church-management-system.mehulkatara.workers.dev/'
+  );
+  assert.equal(
+    buildRootAppUrl('https://church-management-system.mehulkatara.workers.dev/'),
+    'https://church-management-system.mehulkatara.workers.dev/'
+  );
   assert.equal(buildRootAppUrl('http://bethel.localhost:3000/'), 'http://localhost:3000/');
+  assert.equal(
+    buildMemberPortalUrl('https://church-management-system.mehulkatara.workers.dev/', 'tok123', 'cni-lusadiya'),
+    'https://cni-lusadiya.mehulkatara.workers.dev/member-portal?token=tok123'
+  );
 });
 
 test('Church-code-prefixed new member IDs start at 1, use uppercase prefix, preserve legacy M-0001, and expand cleanly', () => {

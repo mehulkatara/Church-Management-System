@@ -675,7 +675,8 @@ BEGIN
         'c',
         'assets',
         'favicon-ico',
-        'robots-txt'
+        'robots-txt',
+        'church-management-system'
     ]) THEN
         RETURN jsonb_build_object(
             'available', false,
